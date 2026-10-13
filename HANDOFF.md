@@ -17,7 +17,8 @@
   - The away URL for the app is `https://xxxxxxxx.cloudfront.net`.
 - Still open:
   - (done) systemd user unit `pocket-claude.service`, symlinked from `server/`, enabled, linger on. Logs: `journalctl --user -u pocket-claude`
-  - a DHCP reservation for 192.168.1.x
+  - (done) DHCP reservation for 192.168.1.x
+  - (done) mic indicator fixed: ASI had kept a recognition session open for our app; restarting the phone cleared it (see memory pocket-claude-phone)
   - restricting the origin to CloudFront (a secret header or CloudFront IP ranges)
   - the meetings end-to-end test
   - (done) first commit
