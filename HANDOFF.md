@@ -1,5 +1,10 @@
 # Handoff: state as of 2026-10-13 20:35
 
+## Update 2026-10-14 02:00
+- **Own speech-to-text:** `stt/` (`pocket-stt.service`, 127.0.0.1:8789, bearer `STT_TOKEN`). It keeps nothing, and voice requests go first. Pocket-claude's jobs on `~/git/transcriber` were deleted, and pocket-claude must not use that service again.
+- **Screen chip (`d052e4e`):** server-side tested with a real screenshot and an injection. Not yet tried on the phone.
+- **Wear OS app (`:wear`, merged as 7ab9f49):** builds, never run on a watch. The token reaches the watch through the Wearable Data Layer, published by the phone when Settings → Save & test is tapped. Install over the watch's Wireless debugging; see README → Watch.
+
 ## Update 20:35
 - **Hebrew voice works end to end** over the server path. The phone's on-device recognizer
   supports 36 languages and Hebrew isn't one, so the server/transcriber path is the only
