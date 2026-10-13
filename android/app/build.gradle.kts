@@ -5,7 +5,7 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
-val serverUrl = providers.gradleProperty("pocket.serverUrl").getOrElse("http://192.168.1.x:8788")
+val serverUrl = providers.gradleProperty("pocket.serverUrl").getOrElse("https://xxxxxxxx.cloudfront.net")
 
 android {
     namespace = "dev.moonbone.pocketclaude"

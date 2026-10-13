@@ -56,7 +56,8 @@
         <!-- Android only lists an assistant that declares a recognizer; this one is a stub. -->
         <service
             android:name=".assistant.PocketRecognitionService"
-            android:exported="true">
+            android:exported="true"
+            android:permission="android.permission.BIND_RECOGNITION_SERVICE">
             <intent-filter>
                 <action android:name="android.speech.RecognitionService" />
             </intent-filter>

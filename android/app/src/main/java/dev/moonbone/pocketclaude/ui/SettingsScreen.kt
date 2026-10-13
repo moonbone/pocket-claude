@@ -53,7 +53,7 @@ fun SettingsScreen() {
             value = url,
             onValueChange = { url = it },
             label = { Text("Server URL") },
-            supportingText = { Text("Home Wi-Fi: http://192.168.1.x:8788 — away: the CloudFront https URL") },
+            supportingText = { Text("Default: the CloudFront https URL (works anywhere). On home Wi-Fi http://192.168.1.x:8788 also works.") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )

@@ -57,8 +57,17 @@ class Listener(
         val locale = localeTag(lang)
         if (Build.VERSION.SDK_INT < 31 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) return record()
         if (Build.VERSION.SDK_INT < 33) return recognize(locale)
+        // Each support check runs in Google's speech service, which then keeps
+        // the mic open on our behalf long after the overlay closes. So check
+        // at most once a day and otherwise go by the cached answer.
+        val cached = support.getStringSet(KEY_INSTALLED, null)
+        if (cached != null && System.currentTimeMillis() - support.getLong(KEY_CHECKED, 0) < CHECK_EVERY_MS) {
+            return if (cached.any { sameLanguage(it, locale) }) recognize(locale) else record()
+        }
         checkOnDevice(locale)
     }
+
+    private val support = context.applicationContext.getSharedPreferences("speech", Context.MODE_PRIVATE)
 
     /** Done talking: whatever was heard so far is sent. */
     fun finish() {
@@ -90,6 +99,10 @@ class Listener(
             override fun onSupportResult(support: RecognitionSupport) {
                 if (recognizer !== r) return
                 Log.i(TAG, "on-device installed=${support.installedOnDeviceLanguages} pending=${support.pendingOnDeviceLanguages} supported=${support.supportedOnDeviceLanguages}")
+                this@Listener.support.edit()
+                    .putStringSet(KEY_INSTALLED, support.installedOnDeviceLanguages.toSet())
+                    .putLong(KEY_CHECKED, System.currentTimeMillis())
+                    .apply()
                 r.destroy()
                 recognizer = null
                 when {
@@ -172,6 +185,9 @@ class Listener(
 
     private companion object {
         const val NO_MIC = "Microphone permission is missing — open the app once to grant it"
+        const val KEY_INSTALLED = "installedOnDevice"
+        const val KEY_CHECKED = "checkedAt"
+        const val CHECK_EVERY_MS = 24 * 60 * 60 * 1000L
 
         fun sameLanguage(a: String, b: String): Boolean {
             fun lang(tag: String) = Locale.forLanguageTag(tag).language.let { if (it == "iw") "he" else it }
