@@ -1,0 +1,154 @@
+package dev.moonbone.pocketclaude
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+@Serializable
+data class Command(
+    val id: String,
+    val status: String,
+    val text: String? = null,
+    val reply: String? = null,
+    val speak: String? = null,
+    val sessionUrl: String? = null,
+    val error: String? = null,
+)
+
+@Serializable
+data class ActionItem(
+    val text: String,
+    val due: String? = null,
+    val state: String? = null,
+    val commandId: String? = null,
+)
+
+@Serializable
+data class Meeting(
+    val id: String,
+    val status: String,
+    val title: String? = null,
+    val created: String? = null,
+    val recorded: String? = null,
+    val progress: JsonElement? = null,
+    val summary: String? = null,
+    val actionItems: List<ActionItem> = emptyList(),
+    val transcript: String? = null,
+    val error: String? = null,
+)
+
+@Serializable
+private data class CommandRequest(val text: String, val lang: String)
+
+class ApiException(val code: Int, message: String) : IOException(message)
+
+/** The pocket-claude server. Claude runs take tens of seconds, so every request is post-then-poll. */
+class Api(context: Context) {
+    private val prefs = Prefs(context)
+
+    private fun url(path: String): HttpUrl = "${prefs.serverUrl.trimEnd('/')}/pc/api$path".toHttpUrl()
+
+    private fun request(url: HttpUrl) = Request.Builder().url(url).header("Authorization", "Bearer ${prefs.token}")
+
+    private fun call(req: Request): String = client.newCall(req).execute().use { res ->
+        val body = res.body?.string().orEmpty()
+        if (!res.isSuccessful) {
+            val message = runCatching { json.parseToJsonElement(body).jsonObject["error"]?.jsonPrimitive?.content }.getOrNull()
+            throw ApiException(res.code, message ?: "HTTP ${res.code}")
+        }
+        body
+    }
+
+    private suspend fun get(path: String) = withContext(Dispatchers.IO) { call(request(url(path)).build()) }
+
+    private suspend fun post(path: String, body: String) = withContext(Dispatchers.IO) {
+        call(request(url(path)).post(body.toRequestBody(JSON_TYPE)).build())
+    }
+
+    suspend fun health() {
+        get("/health")
+    }
+
+    suspend fun command(text: String, lang: String): Command =
+        poll(json.decodeFromString(post("/commands", json.encodeToString(CommandRequest.serializer(), CommandRequest(text, lang)))))
+
+    suspend fun runAction(meetingId: String, index: Int): Command =
+        poll(json.decodeFromString(post("/meetings/$meetingId/actions/$index", "{}")))
+
+    suspend fun voiceCommand(wav: ByteArray, lang: String, onHeard: (String) -> Unit): Command {
+        val target = url("/voice").newBuilder().addQueryParameter("lang", lang).build()
+        val body = withContext(Dispatchers.IO) { call(request(target).post(wav.toRequestBody(WAV_TYPE)).build()) }
+        return poll(json.decodeFromString(body), onHeard)
+    }
+
+    /** Waits out a running command. A few failed polls in a row are tolerated: mobile data drops. */
+    private suspend fun poll(start: Command, onHeard: ((String) -> Unit)? = null): Command {
+        var heard = start.text.orEmpty()
+        var cmd = start
+        var failures = 0
+        val deadline = System.currentTimeMillis() + 5 * 60_000
+        while (cmd.status == "running") {
+            if (System.currentTimeMillis() > deadline) throw IOException("Timed out waiting for Claude")
+            delay(1500)
+            try {
+                cmd = json.decodeFromString(get("/commands/${cmd.id}"))
+                failures = 0
+                if (!cmd.text.isNullOrEmpty() && cmd.text != heard) {
+                    heard = cmd.text
+                    onHeard?.invoke(heard)
+                }
+            } catch (e: IOException) {
+                if (e is ApiException || ++failures >= 5) throw e
+            }
+        }
+        return cmd
+    }
+
+    suspend fun meetings(): List<Meeting> = json.decodeFromString(get("/meetings"))
+
+    suspend fun meeting(id: String): Meeting = json.decodeFromString(get("/meetings/$id"))
+
+    suspend fun deleteMeeting(id: String) {
+        withContext(Dispatchers.IO) { call(request(url("/meetings/$id")).delete().build()) }
+    }
+
+    /** Blocking; called from UploadWorker. The body is the raw m4a, as the server expects. */
+    fun uploadMeeting(file: File, title: String, lang: String, recorded: String): Meeting {
+        val target = url("/meetings").newBuilder()
+            .addQueryParameter("title", title)
+            .addQueryParameter("lang", lang)
+            .addQueryParameter("recorded", recorded)
+            .build()
+        return json.decodeFromString(call(request(target).post(file.asRequestBody(AUDIO_TYPE)).build()))
+    }
+
+    companion object {
+        val json = Json { ignoreUnknownKeys = true }
+        private val JSON_TYPE = "application/json".toMediaType()
+        private val AUDIO_TYPE = "audio/mp4".toMediaType()
+        private val WAV_TYPE = "audio/wav".toMediaType()
+        private val client = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.MINUTES)
+            .build()
+    }
+}

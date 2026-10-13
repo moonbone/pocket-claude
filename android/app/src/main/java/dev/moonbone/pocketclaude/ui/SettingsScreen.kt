@@ -1,0 +1,98 @@
+package dev.moonbone.pocketclaude.ui
+
+import android.content.Intent
+import android.provider.Settings
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import dev.moonbone.pocketclaude.Api
+import dev.moonbone.pocketclaude.Prefs
+import kotlinx.coroutines.launch
+
+@Composable
+fun SettingsScreen() {
+    val context = LocalContext.current
+    val prefs = remember { Prefs(context) }
+    val scope = rememberCoroutineScope()
+    var url by remember { mutableStateOf(prefs.serverUrl) }
+    var token by remember { mutableStateOf(prefs.token) }
+    var showToken by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("") }
+
+    Column(
+        Modifier.padding(16.dp).verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Server", style = MaterialTheme.typography.titleMedium)
+        OutlinedTextField(
+            value = url,
+            onValueChange = { url = it },
+            label = { Text("Server URL") },
+            supportingText = { Text("Home Wi-Fi: http://192.168.1.x:8788 — away: the CloudFront https URL") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = token,
+            onValueChange = { token = it },
+            label = { Text("Token") },
+            supportingText = { Text("POCKET_TOKEN from server/.env on the laptop") },
+            singleLine = true,
+            visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = {
+                IconButton(onClick = { showToken = !showToken }) {
+                    Icon(if (showToken) Icons.Default.VisibilityOff else Icons.Default.Visibility, "Show token")
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(onClick = {
+                prefs.serverUrl = url
+                prefs.token = token
+                url = prefs.serverUrl
+                status = "Testing…"
+                scope.launch {
+                    status = try {
+                        Api(context).health()
+                        "Saved — connected ✓"
+                    } catch (e: Exception) {
+                        "Saved, but: ${e.message ?: e}"
+                    }
+                }
+            }) { Text("Save & test") }
+        }
+        if (status.isNotEmpty()) Text(status)
+
+        Text("Assistant", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
+        Text("Set Pocket Claude as the default digital assistant app to open it with a long press on the power button.")
+        OutlinedButton(onClick = {
+            context.startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }) { Text("Open assistant settings") }
+    }
+}

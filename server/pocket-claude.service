@@ -1,0 +1,20 @@
+[Unit]
+Description=pocket-claude — phone assistant server (/home/maord/git/pocket-claude/server)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# dotenv reads ./.env relative to cwd, so this must stay the server directory.
+WorkingDirectory=/home/maord/git/pocket-claude/server
+ExecStart=/usr/bin/node src/index.js
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+
+# Little sandboxing on purpose: the server launches bubblewrap itself, and
+# ProtectSystem/PrivateTmp interfere with that. The untrusted work runs inside
+# bwrap (see src/sandbox.js).
+
+[Install]
+WantedBy=default.target

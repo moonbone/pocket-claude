@@ -1,0 +1,169 @@
+require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
+
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const express = require('express');
+const { assist } = require('./assistant');
+const { Store } = require('./jobs');
+const { meetings, createMeeting, resume, publicMeeting, transcribeShort, AUDIO_DIR } = require('./meetings');
+const log = require('./logger');
+
+const PORT = Number(process.env.PORT || 8788);
+const HOST = process.env.PC_HOST || '0.0.0.0';
+const TOKEN = process.env.POCKET_TOKEN || '';
+
+// The server is reachable from the internet through CloudFront and can drive
+// claude with the owner's calendar, so it never runs without a real secret.
+if (TOKEN.length < 32) {
+  console.error('Set POCKET_TOKEN in .env to a random string of at least 32 characters (openssl rand -hex 32)');
+  process.exit(1);
+}
+const TOKEN_HASH = crypto.createHash('sha256').update(TOKEN).digest();
+
+const commands = new Store('commands');
+for (const cmd of commands.list()) {
+  if (cmd.status === 'running') commands.update(cmd.id, { status: 'error', error: 'interrupted by a server restart' });
+}
+
+const app = express();
+
+// Hashing both sides gives equal-length buffers for timingSafeEqual.
+app.use('/pc/api', (req, res, next) => {
+  const given = (req.get('authorization') || '').replace(/^Bearer\s+/i, '');
+  const ok = crypto.timingSafeEqual(crypto.createHash('sha256').update(given).digest(), TOKEN_HASH);
+  if (!ok) {
+    log.error(`unauthorized ${req.method} ${req.path} from=${req.ip}`);
+    return res.status(401).json({ error: 'unauthorized' });
+  }
+  next();
+});
+
+app.get('/pc/api/health', (req, res) => res.json({ ok: true }));
+
+// `transcribe` (spoken requests) resolves to the text first; until then the
+// command is running with an empty text.
+function startCommand({ text, transcribe, lang, source, meeting, onDone }) {
+  const cmd = commands.create({ text: text || '', lang, source, status: 'running' });
+  log.info(`command id=${cmd.id}`, `source=${source}`, `text=${JSON.stringify(text || '(audio)')}`);
+  let transcribed = !transcribe;
+  (transcribe ? transcribe() : Promise.resolve(text))
+    .then((heard) => {
+      transcribed = true;
+      if (!transcribe) return assist({ text, lang, source, meeting });
+      commands.update(cmd.id, { text: heard });
+      log.info(`command heard id=${cmd.id}`, `text=${JSON.stringify(heard)}`);
+      return heard ? assist({ text: heard, lang, source, meeting }) : null;
+    })
+    .then((result) => {
+      if (!result) {
+        commands.update(cmd.id, { status: 'error', error: "Didn't catch that" });
+        return onDone?.(null);
+      }
+      commands.update(cmd.id, { status: 'done', ...result });
+      log.info(`command done id=${cmd.id}`, `reply=${JSON.stringify(result.reply)}`);
+      onDone?.(null);
+    })
+    .catch((err) => {
+      log.error(`command failed id=${cmd.id}`, err);
+      const error = transcribed ? 'Claude failed to handle the request' : 'Transcription failed';
+      commands.update(cmd.id, { status: 'error', error });
+      onDone?.(err);
+    });
+  return cmd;
+}
+
+app.post('/pc/api/commands', express.json(), (req, res) => {
+  const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+  if (!text) return res.status(400).json({ error: 'text is required' });
+  const cmd = startCommand({ text: text.slice(0, 4000), lang: req.body.lang, source: 'voice' });
+  res.status(202).json(cmd);
+});
+
+app.get('/pc/api/commands/:id', (req, res) => {
+  const cmd = commands.get(req.params.id);
+  if (!cmd) return res.status(404).json({ error: 'no such command' });
+  res.json(cmd);
+});
+
+const AUDIO_TYPES = { 'audio/mp4': '.m4a', 'audio/m4a': '.m4a', 'audio/aac': '.aac', 'audio/ogg': '.ogg', 'audio/mpeg': '.mp3', 'audio/wav': '.wav' };
+
+// The body is the raw audio file (no multipart), streamed straight to disk.
+app.post('/pc/api/meetings', async (req, res) => {
+  const ext = AUDIO_TYPES[(req.get('content-type') || '').split(';')[0].trim()];
+  if (!ext) return res.status(415).json({ error: `send audio as one of ${Object.keys(AUDIO_TYPES).join(', ')}` });
+  try {
+    const meeting = await createMeeting({
+      stream: req,
+      ext,
+      title: String(req.query.title || '').slice(0, 200),
+      lang: req.query.lang,
+      recorded: req.query.recorded,
+    });
+    res.status(201).json(publicMeeting(meeting, false));
+  } catch (err) {
+    log.error('meeting upload failed', err);
+    res.status(500).json({ error: 'upload failed' });
+  }
+});
+
+// A spoken request as raw audio (a few seconds of WAV from the phone), for
+// languages the phone can't recognize itself. Transcribed by Whisper, then
+// handled like a typed command; the phone polls /commands/:id as usual.
+app.post('/pc/api/voice', express.raw({ type: Object.keys(AUDIO_TYPES), limit: '10mb' }), (req, res) => {
+  const ext = AUDIO_TYPES[(req.get('content-type') || '').split(';')[0].trim()];
+  if (!ext || !Buffer.isBuffer(req.body) || !req.body.length) {
+    return res.status(415).json({ error: `send audio as one of ${Object.keys(AUDIO_TYPES).join(', ')}` });
+  }
+  const lang = String(req.query.lang || 'he');
+  const audioPath = path.join(AUDIO_DIR, `voice-${crypto.randomBytes(8).toString('hex')}${ext}`);
+  fs.writeFileSync(audioPath, req.body);
+  const transcribe = () => transcribeShort(audioPath, lang).finally(() => fs.rmSync(audioPath, { force: true }));
+  res.status(202).json(startCommand({ transcribe, lang, source: 'voice' }));
+});
+
+app.get('/pc/api/meetings', (req, res) => {
+  res.json(meetings.list().map((m) => publicMeeting(m, false)));
+});
+
+app.get('/pc/api/meetings/:id', (req, res) => {
+  const meeting = meetings.get(req.params.id);
+  if (!meeting) return res.status(404).json({ error: 'no such meeting' });
+  res.json(publicMeeting(meeting, true));
+});
+
+app.delete('/pc/api/meetings/:id', (req, res) => {
+  const meeting = meetings.get(req.params.id);
+  if (!meeting) return res.status(404).json({ error: 'no such meeting' });
+  if (meeting.audioPath) fs.rmSync(meeting.audioPath, { force: true });
+  meetings.remove(meeting.id);
+  res.status(204).end();
+});
+
+// "Do it" on one action item. Runs the item's exact text, which the owner has
+// read on screen, as a request — never automatically, and never with handoff.
+app.post('/pc/api/meetings/:id/actions/:n', (req, res) => {
+  const meeting = meetings.get(req.params.id);
+  const n = Number(req.params.n);
+  const item = meeting?.actionItems?.[n];
+  if (!item) return res.status(404).json({ error: 'no such action item' });
+  if (item.state === 'running') return res.status(409).json({ error: 'already running' });
+
+  const setItem = (fields) => {
+    const items = meetings.get(meeting.id).actionItems.slice();
+    items[n] = { ...items[n], ...fields };
+    meetings.update(meeting.id, { actionItems: items });
+  };
+  const cmd = startCommand({
+    text: item.text,
+    lang: meeting.lang,
+    source: 'action',
+    meeting: { title: meeting.title, recorded: meeting.recorded },
+    onDone: (err) => setItem({ state: err ? 'error' : 'done' }),
+  });
+  setItem({ state: 'running', commandId: cmd.id });
+  res.status(202).json(cmd);
+});
+
+resume();
+app.listen(PORT, HOST, () => log.info(`pocket-claude listening on ${HOST}:${PORT}`));

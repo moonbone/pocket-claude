@@ -1,0 +1,77 @@
+const os = require('os');
+
+const HOME = os.homedir();
+
+// Copied from ~/git/wa-bot/src/sandbox.js.
+//
+// Speech and meeting transcripts are fed straight into a model that holds
+// tools, and meetings carry other people's words, so treat every run as
+// hostile: give it a throwaway
+// home directory and mount in only what `claude` genuinely needs to run.
+// Nothing else on the filesystem exists as far as the sandboxed process is
+// concerned — no .env, no ssh keys, no project files.
+function sandboxArgs({ mediaDir, configCopy }) {
+  const args = [
+    // The parent process has POCKET_TOKEN and TRANSCRIBER_PASSWORD in its
+    // environment, and bwrap inherits the environment by default. /proc is
+    // mounted, so an injected transcript could otherwise Read
+    // /proc/self/environ and get the token echoed back in the reply.
+    '--clearenv',
+    '--ro-bind', '/usr', '/usr',
+    '--ro-bind', '/opt', '/opt',
+    '--symlink', 'usr/lib', '/lib',
+    '--symlink', 'usr/lib64', '/lib64',
+    '--symlink', 'usr/bin', '/bin',
+    '--symlink', 'usr/sbin', '/sbin',
+    '--ro-bind', '/etc/resolv.conf', '/etc/resolv.conf',
+    '--ro-bind', '/etc/ssl', '/etc/ssl',
+    '--ro-bind', '/etc/ca-certificates', '/etc/ca-certificates',
+    '--ro-bind', '/etc/passwd', '/etc/passwd',
+    '--ro-bind', '/etc/nsswitch.conf', '/etc/nsswitch.conf',
+    '--ro-bind', '/etc/hosts', '/etc/hosts',
+    '--proc', '/proc',
+    '--dev', '/dev',
+    '--tmpfs', '/tmp',
+    // Throwaway HOME: anything claude writes (history, sessions) dies with the run.
+    '--tmpfs', HOME,
+    '--setenv', 'HOME', HOME,
+    '--setenv', 'PATH', '/usr/bin:/bin',
+    // Replies are Hebrew; without a UTF-8 locale the output can mangle.
+    '--setenv', 'LANG', 'en_US.UTF-8',
+    '--unshare-pid',
+    '--unshare-uts',
+    '--unshare-ipc',
+    '--die-with-parent',
+    '--new-session',
+  ];
+
+  // Auth. The OAuth credentials file can't be shared read-only: when its access
+  // token expires the sandboxed claude refreshes it in memory, which burns the
+  // single-use refresh token in the file without saving the new one — and from
+  // then on every claude on the machine is logged out until /login. A
+  // long-lived `claude setup-token` token needs no refresh, so prefer it.
+  // Except with the calendar: claude.ai connectors don't load under a
+  // setup-token (verified 2026-10-13, the tools list comes back empty), so
+  // those runs need the full login and accept the refresh-token risk.
+  if (process.env.CLAUDE_CODE_OAUTH_TOKEN && !configCopy) {
+    args.push('--setenv', 'CLAUDE_CODE_OAUTH_TOKEN', process.env.CLAUDE_CODE_OAUTH_TOKEN);
+  } else {
+    args.push('--ro-bind', `${HOME}/.claude/.credentials.json`, `${HOME}/.claude/.credentials.json`);
+  }
+
+  // Only mounted for trusted senders, since it's what enables the calendar
+  // connector. It's a disposable copy, so writes don't touch the real config.
+  if (configCopy) {
+    args.push('--bind', configCopy, `${HOME}/.claude.json`);
+  }
+
+  if (mediaDir) {
+    args.push('--ro-bind', mediaDir, mediaDir);
+  }
+
+  args.push('--chdir', mediaDir || '/tmp');
+
+  return args;
+}
+
+module.exports = { sandboxArgs, HOME };

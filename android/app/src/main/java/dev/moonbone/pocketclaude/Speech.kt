@@ -1,0 +1,293 @@
+package dev.moonbone.pocketclaude
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognitionSupport
+import android.speech.RecognitionSupportCallback
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.util.Log
+import androidx.annotation.RequiresPermission
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.sqrt
+
+private const val TAG = "PocketSpeech"
+
+/**
+ * Turns speech into a request. Must be used from the main thread.
+ *
+ * The phone's on-device recognizer is used when it has the language
+ * installed. Otherwise (Hebrew, on a Pixel with no Hebrew pack) the request
+ * is recorded and handed over as WAV for the laptop's Whisper to transcribe;
+ * Google's other recognizers here are offline-only too and lack Hebrew.
+ */
+class Listener(
+    private val context: Context,
+    private val onPartial: (String) -> Unit,
+    private val onResult: (String) -> Unit,
+    private val onAudio: (ByteArray) -> Unit,
+    private val onError: (String) -> Unit,
+) {
+    private var recognizer: SpeechRecognizer? = null
+    private var recording: Job? = null
+    private val stopRecording = AtomicBoolean(false)
+
+    fun start(lang: String) {
+        cancel()
+        val locale = localeTag(lang)
+        if (Build.VERSION.SDK_INT < 31 || !SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) return record()
+        if (Build.VERSION.SDK_INT < 33) return recognize(locale)
+        checkOnDevice(locale)
+    }
+
+    /** Done talking: whatever was heard so far is sent. */
+    fun finish() {
+        stopRecording.set(true)
+        recognizer?.stopListening()
+    }
+
+    /** Ends listening and discards whatever was heard. */
+    fun cancel() {
+        stopRecording.set(true)
+        recording?.cancel()
+        recording = null
+        recognizer?.destroy()
+        recognizer = null
+    }
+
+    private fun intent(locale: String) = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        putExtra(RecognizerIntent.EXTRA_LANGUAGE, locale)
+        putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+        putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+    }
+
+    @androidx.annotation.RequiresApi(33)
+    private fun checkOnDevice(locale: String) {
+        val r = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+        recognizer = r
+        r.checkRecognitionSupport(intent(locale), context.mainExecutor, object : RecognitionSupportCallback {
+            override fun onSupportResult(support: RecognitionSupport) {
+                if (recognizer !== r) return
+                Log.i(TAG, "on-device installed=${support.installedOnDeviceLanguages} pending=${support.pendingOnDeviceLanguages} supported=${support.supportedOnDeviceLanguages}")
+                r.destroy()
+                recognizer = null
+                when {
+                    support.installedOnDeviceLanguages.any { sameLanguage(it, locale) } -> recognize(locale)
+                    else -> {
+                        // Ask for the language pack once it exists, so later requests stay on the phone.
+                        if (support.supportedOnDeviceLanguages.any { sameLanguage(it, locale) }) {
+                            SpeechRecognizer.createOnDeviceSpeechRecognizer(context).apply {
+                                triggerModelDownload(intent(locale))
+                                destroy()
+                            }
+                        }
+                        record()
+                    }
+                }
+            }
+
+            override fun onError(error: Int) {
+                if (recognizer !== r) return
+                Log.i(TAG, "on-device support check failed: $error")
+                r.destroy()
+                recognizer = null
+                record()
+            }
+        })
+    }
+
+    private fun recognize(locale: String) {
+        val r = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+        recognizer = r
+        r.setRecognitionListener(object : RecognitionListener {
+            override fun onPartialResults(results: Bundle) {
+                results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let(onPartial)
+            }
+
+            override fun onResults(results: Bundle) {
+                val text = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                cancel()
+                if (text.isBlank()) onError("Didn't catch that") else onResult(text)
+            }
+
+            override fun onError(error: Int) {
+                if (recognizer !== r) return
+                Log.i(TAG, "on-device recognition failed: $error")
+                cancel()
+                when (error) {
+                    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> onError("Didn't catch that")
+                    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> onError(NO_MIC)
+                    else -> record()
+                }
+            }
+
+            override fun onReadyForSpeech(params: Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        })
+        r.startListening(intent(locale))
+    }
+
+    private fun record() {
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            return onError(NO_MIC)
+        }
+        stopRecording.set(false)
+        recording = AppScope.launch {
+            val wav = try {
+                withContext(Dispatchers.IO) { recordUtterance(stopRecording) }
+            } catch (e: Exception) {
+                Log.w(TAG, "recording failed", e)
+                null
+            }
+            if (!isActive) return@launch
+            recording = null
+            if (wav == null) onError("Didn't catch that") else onAudio(wav)
+        }
+    }
+
+    private companion object {
+        const val NO_MIC = "Microphone permission is missing — open the app once to grant it"
+
+        fun sameLanguage(a: String, b: String): Boolean {
+            fun lang(tag: String) = Locale.forLanguageTag(tag).language.let { if (it == "iw") "he" else it }
+            return lang(a) == lang(b)
+        }
+    }
+}
+
+private const val RATE = 16_000
+
+/**
+ * Records one utterance as 16 kHz mono WAV. Ends after ~1.2 s of quiet once
+ * speech has started, at 20 s, or when [stop] is set. Returns null if nobody
+ * spoke within 6 s.
+ */
+@RequiresPermission(Manifest.permission.RECORD_AUDIO)
+private fun recordUtterance(stop: AtomicBoolean): ByteArray? {
+    val chunk = RATE / 10 // 100 ms of samples
+    val minBuffer = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+    val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuffer, chunk * 4))
+    val pcm = ByteArrayOutputStream()
+    val buf = ShortArray(chunk)
+    var noiseFloor = Double.MAX_VALUE
+    var peak = 0.0
+    var spoke = false
+    var quietChunks = 0
+    var chunks = 0
+    try {
+        rec.startRecording()
+        while (!stop.get() && chunks < 200) {
+            val n = rec.read(buf, 0, chunk)
+            if (n <= 0) break
+            chunks++
+            val bytes = ByteBuffer.allocate(n * 2).order(ByteOrder.LITTLE_ENDIAN)
+            var sum = 0.0
+            for (i in 0 until n) {
+                bytes.putShort(buf[i])
+                sum += buf[i].toDouble() * buf[i]
+            }
+            pcm.write(bytes.array())
+            val rms = sqrt(sum / n)
+            peak = maxOf(peak, rms)
+            // The quietest of the first 300 ms sets the room's noise level, so
+            // talking straight away doesn't count as background noise.
+            if (chunks <= 3) {
+                noiseFloor = minOf(noiseFloor, rms)
+                continue
+            }
+            val loud = rms > maxOf(noiseFloor * 2.5, 400.0)
+            if (loud) {
+                spoke = true
+                quietChunks = 0
+            } else if (spoke && ++quietChunks >= 12) {
+                break
+            }
+            if (!spoke && chunks >= 60) break
+        }
+    } finally {
+        rec.stop()
+        rec.release()
+        Log.i(TAG, "recorded ${chunks * 100} ms, noise=${noiseFloor.toInt()} peak=${peak.toInt()} spoke=$spoke stopped=${stop.get()}")
+    }
+    if (!spoke && !stop.get()) return null
+    return wav(pcm.toByteArray())
+}
+
+private fun wav(pcm: ByteArray): ByteArray {
+    val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
+        put("RIFF".toByteArray()); putInt(36 + pcm.size); put("WAVE".toByteArray())
+        put("fmt ".toByteArray()); putInt(16); putShort(1); putShort(1); putInt(RATE); putInt(RATE * 2); putShort(2); putShort(16)
+        put("data".toByteArray()); putInt(pcm.size)
+    }
+    return header.array() + pcm
+}
+
+/** TextToSpeech that queues the first utterance until the engine is ready. */
+class Speaker(context: Context) {
+    private val main = Handler(Looper.getMainLooper())
+    private var ready = false
+    private var pending: Pair<String, String>? = null
+    var onDone: (() -> Unit)? = null
+
+    private val tts: TextToSpeech = TextToSpeech(context.applicationContext) { status ->
+        ready = status == TextToSpeech.SUCCESS
+        pending?.let { (text, lang) -> speak(text, lang) }
+        pending = null
+    }
+
+    init {
+        tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) {}
+            override fun onDone(utteranceId: String?) {
+                main.post { onDone?.invoke() }
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String?) {
+                main.post { onDone?.invoke() }
+            }
+        })
+    }
+
+    fun speak(text: String, lang: String) {
+        if (text.isBlank()) return onDone?.invoke() ?: Unit
+        if (!ready) {
+            pending = text to lang
+            return
+        }
+        tts.language = Locale.forLanguageTag(localeTag(lang))
+        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "reply")
+    }
+
+    fun stop() {
+        pending = null
+        tts.stop()
+    }
+
+    fun shutdown() = tts.shutdown()
+}
