@@ -12,7 +12,7 @@ const HOME = os.homedir();
 // concerned — no .env, no ssh keys, no project files.
 function sandboxArgs({ mediaDir, configCopy }) {
   const args = [
-    // The parent process has POCKET_TOKEN and TRANSCRIBER_PASSWORD in its
+    // The parent process has POCKET_TOKEN and STT_TOKEN in its
     // environment, and bwrap inherits the environment by default. /proc is
     // mounted, so an injected transcript could otherwise Read
     // /proc/self/environ and get the token echoed back in the reply.

@@ -4,76 +4,85 @@ const { runClaude, dateContext } = require('./claude');
 const { Store, DATA_DIR } = require('./jobs');
 const log = require('./logger');
 
-// Meetings are recorded on the phone, uploaded here, and transcribed by the
-// transcriber service (~/git/transcriber): the same Hebrew Whisper model as
-// wa-bot, plus speaker detection. Then claude summarizes the transcript and
-// pulls out action items, which the owner can later run one by one.
+// Meetings are recorded on the phone, uploaded here, and transcribed by
+// pocket-claude's own speech-to-text service (../stt): a Hebrew Whisper model
+// plus speaker detection, on localhost behind its own token, keeping nothing.
+// Then claude summarizes the transcript and pulls out action items, which the
+// owner can later run one by one.
 //
 // Status: transcribing → summarizing → done, or error at any point.
 
-const TRANSCRIBER_URL = process.env.TRANSCRIBER_URL || 'http://127.0.0.1:9856';
+const STT_URL = process.env.STT_URL || 'http://127.0.0.1:8789';
 const AUDIO_DIR = path.join(DATA_DIR, 'audio');
-const POLL_MS = 10000;
+const POLL_MS = 5000;
 
 fs.mkdirSync(AUDIO_DIR, { recursive: true });
 const meetings = new Store('meetings');
 
-function transcriberHeaders() {
-  const password = process.env.TRANSCRIBER_PASSWORD || '';
-  return { Authorization: `Basic ${Buffer.from(`pocket:${password}`).toString('base64')}` };
-}
+class NoSuchJob extends Error {}
 
-async function transcriber(pathname, options = {}) {
-  const res = await fetch(`${TRANSCRIBER_URL}${pathname}`, {
+async function stt(pathname, options = {}) {
+  const res = await fetch(`${STT_URL}${pathname}`, {
     ...options,
-    headers: { ...transcriberHeaders(), ...options.headers },
+    headers: { Authorization: `Bearer ${process.env.STT_TOKEN || ''}`, ...options.headers },
   });
-  if (!res.ok) throw new Error(`transcriber ${pathname}: ${res.status} ${await res.text()}`);
-  return res;
+  if (res.status === 404) throw new NoSuchJob(pathname);
+  if (!res.ok) throw new Error(`stt ${pathname}: ${res.status} ${await res.text()}`);
+  return res.json();
 }
 
-async function submit(meeting) {
-  const { speakers_available: speakers } = await (await transcriber('/api/config')).json();
-  const form = new FormData();
-  form.append('file', await fs.openAsBlob(meeting.audioPath), path.basename(meeting.audioPath));
-  form.append('language', meeting.lang?.startsWith('en') ? 'en' : 'he');
-  form.append('speakers', speakers ? 'true' : 'false');
-  const job = await (await transcriber('/api/jobs', { method: 'POST', body: form })).json();
-  return meetings.update(meeting.id, { transcriberId: job.id, speakers: Boolean(speakers) });
+// Voice commands go first (priority 0); meetings wait behind them.
+function submitAudio(audioPath, { lang, speakers, priority }) {
+  const query = new URLSearchParams({ lang: lang?.startsWith('en') ? 'en' : 'he', speakers: String(speakers), priority: String(priority) });
+  return stt(`/jobs?${query}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: fs.createReadStream(audioPath),
+    duplex: 'half',
+  });
 }
 
-// Resolves once the transcript (and speaker detection, if requested) is done.
-async function waitForTranscript(meeting) {
+// Polls until the job is done. The service hands a result over once and then
+// forgets it; a 404 means it restarted and lost the job, so it's sent again.
+async function transcribe(audioPath, opts, { pollMs, deadline, onJob, onProgress } = {}) {
+  let id = opts.id;
   for (;;) {
-    const job = await (await transcriber(`/api/jobs/${meeting.transcriberId}`)).json();
-    if (job.status === 'error') throw new Error(`transcription failed: ${job.error || 'unknown error'}`);
-    meetings.update(meeting.id, { progress: job.progress ?? null });
-    const speakersPending = meeting.speakers && ['queued', 'running'].includes(job.speakers_status);
-    if (job.status === 'done' && !speakersPending) {
-      // Speaker detection failing still leaves a usable plain transcript.
-      const view = job.speakers_status === 'done' ? 'speakers' : 'raw';
-      return (await transcriber(`/api/jobs/${meeting.transcriberId}/download?format=txt&view=${view}`)).text();
+    if (!id) {
+      ({ id } = await submitAudio(audioPath, opts));
+      onJob?.(id);
     }
-    await new Promise((r) => setTimeout(r, POLL_MS));
+    let job;
+    try {
+      job = await stt(`/jobs/${id}`);
+    } catch (err) {
+      if (!(err instanceof NoSuchJob)) throw err;
+      id = null;
+      continue;
+    }
+    if (job.status === 'error') throw new Error(`transcription failed: ${job.error || 'unknown error'}`);
+    if (job.status === 'done') return job.text;
+    onProgress?.(job.progress ?? null);
+    if (deadline && Date.now() > deadline) {
+      stt(`/jobs/${id}`, { method: 'DELETE' }).catch(() => {});
+      throw new Error('transcription timed out');
+    }
+    await new Promise((r) => setTimeout(r, pollMs));
   }
+}
+
+function transcribeMeeting(meeting) {
+  return transcribe(meeting.audioPath, { lang: meeting.lang, speakers: true, priority: 1, id: meeting.sttId }, {
+    pollMs: POLL_MS,
+    onJob: (sttId) => meetings.update(meeting.id, { sttId }),
+    onProgress: (progress) => meetings.update(meeting.id, { progress }),
+  });
 }
 
 // A spoken request: a few seconds of audio, no speaker detection, polled fast
 // because the owner is waiting. The phone's own recognizer has no Hebrew.
 async function transcribeShort(audioPath, lang) {
-  const form = new FormData();
-  form.append('file', await fs.openAsBlob(audioPath), path.basename(audioPath));
-  form.append('language', lang?.startsWith('en') ? 'en' : 'he');
-  form.append('speakers', 'false');
-  const { id } = await (await transcriber('/api/jobs', { method: 'POST', body: form })).json();
-  const deadline = Date.now() + 120000;
-  while (Date.now() < deadline) {
-    const job = await (await transcriber(`/api/jobs/${id}`)).json();
-    if (job.status === 'error') throw new Error(`transcription failed: ${job.error || 'unknown error'}`);
-    if (job.status === 'done') return (await (await transcriber(`/api/jobs/${id}/download?format=txt&view=raw`)).text()).trim();
-    await new Promise((r) => setTimeout(r, 400));
-  }
-  throw new Error('transcription timed out');
+  const text = await transcribe(audioPath, { lang, speakers: false, priority: 0 }, { pollMs: 300, deadline: Date.now() + 120000 });
+  return text.trim();
 }
 
 function summaryPrompt(meeting) {
@@ -123,8 +132,7 @@ async function processMeeting(id) {
   let meeting = meetings.get(id);
   try {
     if (meeting.status === 'transcribing') {
-      if (!meeting.transcriberId) meeting = await submit(meeting);
-      const transcript = await waitForTranscript(meeting);
+      const transcript = await transcribeMeeting(meeting);
       meeting = meetings.update(id, { transcript, status: 'summarizing' });
       log.info(`transcribed meeting id=${id}`, `chars=${transcript.length}`);
     }

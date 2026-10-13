@@ -1,0 +1,22 @@
+[Unit]
+Description=pocket-claude speech-to-text (/home/maord/git/pocket-claude/stt)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/maord/git/pocket-claude/stt
+# Only this service's own token; the server's secrets stay out of it.
+EnvironmentFile=/home/maord/git/pocket-claude/stt/.env
+# The models come from the local Hugging Face cache; never fetch, so no HF token is needed.
+Environment=HF_HUB_OFFLINE=1
+ExecStart=/home/maord/git/pocket-claude/stt/.venv/bin/uvicorn app:app --host 127.0.0.1 --port 8789 --no-access-log
+Restart=always
+RestartSec=5
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%t
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target
