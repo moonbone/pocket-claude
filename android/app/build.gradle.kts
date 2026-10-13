@@ -54,6 +54,7 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.icons)
     implementation(libs.androidx.work)
+    implementation(libs.play.services.wearable)
     implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)
 }

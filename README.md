@@ -35,6 +35,15 @@ cd android
 On first launch, open **Settings** and paste `POCKET_TOKEN` from `server/.env`. Then
 **Open assistant settings** → *Default digital assistant app* → Pocket Claude.
 
+### Watch (Wear OS)
+
+`android/wear` is a separate APK with the same package. Build both with
+`./gradlew :app:assembleRelease :wear:assembleRelease` on the same machine: the
+Data Layer only connects apps signed with the same key. The watch gets the
+server URL and token from the phone (Settings → **Save & test** publishes them;
+the watch's **Settings → Get from phone** asks for them). Install the watch APK
+with adb over the watch's Wireless debugging.
+
 Once the app is the default assistant, Android also makes its stub recognizer the
 system's default speech recognizer. The app itself uses the on-device recognizer
 (or Google's, picked explicitly), but other apps that rely on the default

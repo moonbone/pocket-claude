@@ -32,6 +32,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import dev.moonbone.pocketclaude.Api
 import dev.moonbone.pocketclaude.Prefs
+import dev.moonbone.pocketclaude.WearSync
 import kotlinx.coroutines.launch
 
 @Composable
@@ -75,6 +76,7 @@ fun SettingsScreen() {
             Button(onClick = {
                 prefs.serverUrl = url
                 prefs.token = token
+                WearSync.push(context)
                 url = prefs.serverUrl
                 status = "Testing…"
                 scope.launch {
