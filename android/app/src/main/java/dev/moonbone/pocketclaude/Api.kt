@@ -56,7 +56,13 @@ data class Meeting(
 )
 
 @Serializable
-private data class CommandRequest(val text: String, val lang: String)
+private data class CommandRequest(val text: String, val lang: String, val screen: String? = null)
+
+@Serializable
+private data class ScreenRequest(val app: String, val text: String, val image: String?)
+
+@Serializable
+private data class ScreenId(val id: String)
 
 class ApiException(val code: Int, message: String) : IOException(message)
 
@@ -87,14 +93,22 @@ class Api(context: Context) {
         get("/health")
     }
 
-    suspend fun command(text: String, lang: String): Command =
-        poll(json.decodeFromString(post("/commands", json.encodeToString(CommandRequest.serializer(), CommandRequest(text, lang)))))
+    suspend fun command(text: String, lang: String, screenId: String? = null): Command =
+        poll(json.decodeFromString(post("/commands", json.encodeToString(CommandRequest.serializer(), CommandRequest(text, lang, screenId)))))
+
+    /** Hands the server the shared screen; the id goes with the next request, which uses it up. */
+    suspend fun uploadScreen(screen: ScreenContext): String {
+        val image = screen.jpeg?.let { android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP) }
+        val body = json.encodeToString(ScreenRequest.serializer(), ScreenRequest(screen.app, screen.text, image))
+        return json.decodeFromString<ScreenId>(post("/screens", body)).id
+    }
 
     suspend fun runAction(meetingId: String, index: Int): Command =
         poll(json.decodeFromString(post("/meetings/$meetingId/actions/$index", "{}")))
 
-    suspend fun voiceCommand(wav: ByteArray, lang: String, onHeard: (String) -> Unit): Command {
-        val target = url("/voice").newBuilder().addQueryParameter("lang", lang).build()
+    suspend fun voiceCommand(wav: ByteArray, lang: String, screenId: String? = null, onHeard: (String) -> Unit): Command {
+        val target = url("/voice").newBuilder().addQueryParameter("lang", lang)
+            .apply { screenId?.let { addQueryParameter("screen", it) } }.build()
         val body = withContext(Dispatchers.IO) { call(request(target).post(wav.toRequestBody(WAV_TYPE)).build()) }
         return poll(json.decodeFromString(body), onHeard)
     }

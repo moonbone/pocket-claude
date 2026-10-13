@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const express = require('express');
 const { assist } = require('./assistant');
+const { addScreen, takeScreen } = require('./screens');
 const { Store } = require('./jobs');
 const { meetings, createMeeting, resume, publicMeeting, transcribeShort, AUDIO_DIR } = require('./meetings');
 const log = require('./logger');
@@ -43,17 +44,17 @@ app.get('/pc/api/health', (req, res) => res.json({ ok: true }));
 
 // `transcribe` (spoken requests) resolves to the text first; until then the
 // command is running with an empty text.
-function startCommand({ text, transcribe, lang, source, meeting, onDone }) {
-  const cmd = commands.create({ text: text || '', lang, source, status: 'running' });
+function startCommand({ text, transcribe, lang, source, meeting, screen, onDone }) {
+  const cmd = commands.create({ text: text || '', lang, source, status: 'running', ...(screen && { screen: screen.app || 'unknown' }) });
   log.info(`command id=${cmd.id}`, `source=${source}`, `text=${JSON.stringify(text || '(audio)')}`);
   let transcribed = !transcribe;
   (transcribe ? transcribe() : Promise.resolve(text))
     .then((heard) => {
       transcribed = true;
-      if (!transcribe) return assist({ text, lang, source, meeting });
+      if (!transcribe) return assist({ text, lang, source, meeting, screen });
       commands.update(cmd.id, { text: heard });
       log.info(`command heard id=${cmd.id}`, `text=${JSON.stringify(heard)}`);
-      return heard ? assist({ text: heard, lang, source, meeting }) : null;
+      return heard ? assist({ text: heard, lang, source, meeting, screen }) : null;
     })
     .then((result) => {
       if (!result) {
@@ -76,8 +77,14 @@ function startCommand({ text, transcribe, lang, source, meeting, onDone }) {
 app.post('/pc/api/commands', express.json(), (req, res) => {
   const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
   if (!text) return res.status(400).json({ error: 'text is required' });
-  const cmd = startCommand({ text: text.slice(0, 4000), lang: req.body.lang, source: 'voice' });
+  const cmd = startCommand({ text: text.slice(0, 4000), lang: req.body.lang, source: 'voice', screen: takeScreen(req.body.screen) });
   res.status(202).json(cmd);
+});
+
+// The screen the owner shared with the Screen chip: {app, text, image (base64 JPEG)}.
+// The reply is an id that one following /commands or /voice request can use.
+app.post('/pc/api/screens', express.json({ limit: '8mb' }), (req, res) => {
+  res.status(201).json({ id: addScreen(req.body || {}) });
 });
 
 app.get('/pc/api/commands/:id', (req, res) => {
@@ -119,7 +126,7 @@ app.post('/pc/api/voice', express.raw({ type: Object.keys(AUDIO_TYPES), limit: '
   const audioPath = path.join(AUDIO_DIR, `voice-${crypto.randomBytes(8).toString('hex')}${ext}`);
   fs.writeFileSync(audioPath, req.body);
   const transcribe = () => transcribeShort(audioPath, lang).finally(() => fs.rmSync(audioPath, { force: true }));
-  res.status(202).json(startCommand({ transcribe, lang, source: 'voice' }));
+  res.status(202).json(startCommand({ transcribe, lang, source: 'voice', screen: takeScreen(req.query.screen) }));
 });
 
 app.get('/pc/api/meetings', (req, res) => {

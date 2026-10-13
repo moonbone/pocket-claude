@@ -1,6 +1,7 @@
 package dev.moonbone.pocketclaude.assistant
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.os.Bundle
 import android.service.voice.VoiceInteractionSession
 import android.view.View
@@ -14,6 +15,7 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import dev.moonbone.pocketclaude.Conversation
+import dev.moonbone.pocketclaude.ScreenContext
 import dev.moonbone.pocketclaude.ui.PocketTheme
 import dev.moonbone.pocketclaude.ui.SessionOverlay
 
@@ -43,9 +45,22 @@ class PocketSession(context: Context) : VoiceInteractionSession(context), Lifecy
     }
 
     override fun onShow(args: Bundle?, showFlags: Int) {
+        conversation.resetScreen()
         super.onShow(args, showFlags)
         registry.currentState = Lifecycle.State.RESUMED
         conversation.listen()
+    }
+
+    // Android sends these right after onShow when "Use text from screen" and
+    // "Use screenshot" are on; nothing leaves the phone unless the Screen chip is.
+    override fun onHandleAssist(state: AssistState) {
+        val structure = state.assistStructure ?: return
+        if (state.index != 0) return
+        conversation.onScreenText(ScreenContext.appLabel(context, structure), ScreenContext.text(structure))
+    }
+
+    override fun onHandleScreenshot(screenshot: Bitmap?) {
+        if (screenshot != null) conversation.onScreenshot(ScreenContext.jpeg(screenshot))
     }
 
     override fun onHide() {

@@ -35,6 +35,26 @@ class Conversation(context: Context) {
     // Only the latest request may update the screen.
     private var requestSeq = 0
 
+    // What was on screen when the overlay opened, and whether the owner chose to share it.
+    private val _screen = MutableStateFlow<ScreenContext?>(null)
+    val screen: StateFlow<ScreenContext?> = _screen
+    private val _shareScreen = MutableStateFlow(false)
+    val shareScreen: StateFlow<Boolean> = _shareScreen
+
+    /** A new overlay: whatever was captured before is gone, and sharing starts off. */
+    fun resetScreen() {
+        _screen.value = null
+        _shareScreen.value = false
+    }
+
+    fun onScreenText(app: String, text: String) = _screen.update { (it ?: ScreenContext()).copy(app = app, text = text) }
+
+    fun onScreenshot(jpeg: ByteArray) = _screen.update { (it ?: ScreenContext()).copy(jpeg = jpeg) }
+
+    fun setShareScreen(share: Boolean) {
+        _shareScreen.value = share
+    }
+
     private val speaker = Speaker(app).also {
         it.onDone = { _state.update { s -> if (s.phase == Phase.Speaking) s.copy(phase = Phase.Idle) else s } }
     }
@@ -54,22 +74,23 @@ class Conversation(context: Context) {
         listener.start(prefs.lang)
     }
 
-    fun submit(text: String) = send(text) { lang, _ -> api.command(text, lang) }
+    fun submit(text: String) = send(text) { lang, _, screenId -> api.command(text, lang, screenId) }
 
     /** A recorded request, for the laptop's Whisper; what it heard shows up while Claude works. */
-    private fun submitAudio(wav: ByteArray) = send("") { lang, seq ->
-        api.voiceCommand(wav, lang) { heard -> if (seq == requestSeq) _state.update { it.copy(heard = heard) } }
+    private fun submitAudio(wav: ByteArray) = send("") { lang, seq, screenId ->
+        api.voiceCommand(wav, lang, screenId) { heard -> if (seq == requestSeq) _state.update { it.copy(heard = heard) } }
     }
 
-    private fun send(text: String, request: suspend (lang: String, seq: Int) -> Command) {
+    private fun send(text: String, request: suspend (lang: String, seq: Int, screenId: String?) -> Command) {
         listener.cancel()
         speaker.stop()
         val seq = ++requestSeq
         val lang = prefs.lang
         _state.value = TalkState(phase = Phase.Thinking, heard = text)
+        val shared = _screen.value?.takeIf { _shareScreen.value && !it.isEmpty }
         AppScope.launch {
             val result = try {
-                request(lang, seq)
+                request(lang, seq, shared?.let { api.uploadScreen(it) })
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

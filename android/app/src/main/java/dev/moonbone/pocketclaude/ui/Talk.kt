@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,8 +23,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -86,14 +89,16 @@ fun SessionOverlay(conversation: Conversation, onDismiss: () -> Unit) {
         contentAlignment = Alignment.BottomCenter,
     ) {
         Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp), tonalElevation = 6.dp) {
-            ConversationView(conversation, Modifier.padding(20.dp).navigationBarsPadding())
+            ConversationView(conversation, Modifier.padding(20.dp).navigationBarsPadding(), screenChip = true)
         }
     }
 }
 
 @Composable
-fun ConversationView(conversation: Conversation, modifier: Modifier = Modifier) {
+fun ConversationView(conversation: Conversation, modifier: Modifier = Modifier, screenChip: Boolean = false) {
     val state by conversation.state.collectAsState()
+    val screen by conversation.screen.collectAsState()
+    val shareScreen by conversation.shareScreen.collectAsState()
     val prefs = Prefs(LocalContext.current)
     var lang by remember { mutableStateOf(prefs.lang) }
     var typed by rememberSaveable { mutableStateOf("") }
@@ -111,6 +116,16 @@ fun ConversationView(conversation: Conversation, modifier: Modifier = Modifier) 
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.weight(1f),
             )
+            // Shown once Android has handed over the screen; off until tapped, every time.
+            if (screenChip && screen?.isEmpty == false) {
+                FilterChip(
+                    selected = shareScreen,
+                    onClick = { conversation.setShareScreen(!shareScreen) },
+                    label = { Text("Screen") },
+                    leadingIcon = { Icon(Icons.Default.Smartphone, null, Modifier.size(FilterChipDefaults.IconSize)) },
+                )
+                Spacer(Modifier.width(8.dp))
+            }
             FilterChip(selected = lang == "he", onClick = { lang = "he"; prefs.lang = "he" }, label = { Text("עברית") })
             Spacer(Modifier.width(8.dp))
             FilterChip(selected = lang == "en", onClick = { lang = "en"; prefs.lang = "en" }, label = { Text("English") })

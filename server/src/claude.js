@@ -56,7 +56,11 @@ const CALENDAR_RULES = [
 // `tools: []` (pocket-claude addition) removes every built-in tool. In -p mode
 // read-only tools like Read and Grep run without asking, and the sandbox
 // mounts the OAuth credentials, so runs over untrusted text must pass it.
-function runClaude({ prompt, allowedTools = [], tools = null, mediaDir = null, calendar = false, timeout = 120000 }) {
+//
+// `images` (base64 JPEG/PNG) go inside the message itself, via stream-json on
+// stdin, so seeing them doesn't need the Read tool and a run can stay without
+// any file access.
+function runClaude({ prompt, allowedTools = [], tools = null, images = [], mediaDir = null, calendar = false, timeout = 120000 }) {
   let configCopy;
   if (calendar) {
     configCopy = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pocket-claude-cfg-')), 'claude.json');
@@ -71,13 +75,11 @@ function runClaude({ prompt, allowedTools = [], tools = null, mediaDir = null, c
     ...sandboxArgs({ mediaDir, configCopy }),
     'claude',
     '-p',
-    prompt,
+    ...(images.length ? ['--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'] : [prompt, '--output-format', 'text']),
     '--model',
     process.env.PC_MODEL || 'opus',
     '--effort',
     process.env.PC_EFFORT || 'high',
-    '--output-format',
-    'text',
   ];
   if (tools) args.push('--tools', tools.join(','));
   if (allowedTools.length) args.push('--allowedTools', ...allowedTools);
@@ -93,9 +95,20 @@ function runClaude({ prompt, allowedTools = [], tools = null, mediaDir = null, c
         const detail = [`exit=${error.code ?? error.signal}`, `stdout=${JSON.stringify(stdout.trim())}`, `stderr=${JSON.stringify(stderr.trim())}`];
         return reject(new Error(`claude failed: ${detail.join(' ')}`));
       }
-      resolve(stdout.trim());
+      if (!images.length) return resolve(stdout.trim());
+      const result = stdout.split('\n').map((line) => { try { return JSON.parse(line); } catch { return null; } })
+        .find((msg) => msg?.type === 'result');
+      if (!result || result.is_error) return reject(new Error(`claude failed: ${JSON.stringify(result?.result ?? stdout.slice(-500))}`));
+      resolve(String(result.result).trim());
     });
-    // Nothing is piped in; an open stdin makes claude wait 3s for input first.
+    if (images.length) {
+      const content = [
+        ...images.map(({ mediaType, data }) => ({ type: 'image', source: { type: 'base64', media_type: mediaType, data } })),
+        { type: 'text', text: prompt },
+      ];
+      child.stdin.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content } })}\n`);
+    }
+    // An open stdin makes claude wait for more input.
     child.stdin.end();
   });
 }
