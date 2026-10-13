@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Pocket Claude</string>
+    <string name="tile_label">Ask Claude</string>
+    <string name="tile_description">Talk to Claude, see the last reply</string>
+    <string name="complication_label">Ask Claude</string>
+</resources>

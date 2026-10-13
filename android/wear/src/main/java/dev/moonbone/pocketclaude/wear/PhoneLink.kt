@@ -1,0 +1,80 @@
+package dev.moonbone.pocketclaude.wear
+
+import android.content.Context
+import android.net.Uri
+import android.util.Log
+import com.google.android.gms.tasks.Tasks
+import com.google.android.gms.wearable.DataEvent
+import com.google.android.gms.wearable.DataEventBuffer
+import com.google.android.gms.wearable.DataMap
+import com.google.android.gms.wearable.DataMapItem
+import com.google.android.gms.wearable.PutDataRequest
+import com.google.android.gms.wearable.Wearable
+import com.google.android.gms.wearable.WearableListenerService
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
+private const val TAG = "PocketWear"
+
+/**
+ * The phone app publishes its server URL and token as a Data Layer item
+ * (dev.moonbone.pocketclaude.WearSync). Only an app with the same package and
+ * signing key on a paired device can read it, so the token never has to be
+ * typed on the watch or built into the APK.
+ */
+object PhoneLink {
+    const val PATH_CONFIG = "/pocket/config"
+    const val PATH_REQUEST = "/pocket/config/request"
+
+    private val configUri: Uri = Uri.Builder().scheme(PutDataRequest.WEAR_URI_SCHEME).path(PATH_CONFIG).build()
+
+    fun save(context: Context, map: DataMap): Boolean {
+        val token = map.getString("token").orEmpty()
+        if (token.isEmpty()) return false
+        Settings(context).saveFromPhone(map.getString("serverUrl").orEmpty(), token)
+        Surfaces.refresh(context)
+        return true
+    }
+
+    /** Reads whatever the phone last published. */
+    suspend fun pull(context: Context): Boolean = withContext(Dispatchers.IO) {
+        val items = Tasks.await(Wearable.getDataClient(context).getDataItems(configUri))
+        try {
+            items.any { save(context, DataMapItem.fromDataItem(it).dataMap) }
+        } finally {
+            items.release()
+        }
+    }
+
+    /**
+     * Asks the phone to publish again (for a token saved before the watch app
+     * existed), then waits for it to arrive. False if no phone answered.
+     */
+    suspend fun fetch(context: Context): Boolean {
+        if (runCatching { pull(context) }.getOrDefault(false)) return true
+        val nodes = withContext(Dispatchers.IO) { Tasks.await(Wearable.getNodeClient(context).connectedNodes) }
+        if (nodes.isEmpty()) return false
+        withContext(Dispatchers.IO) {
+            for (node in nodes) {
+                runCatching { Tasks.await(Wearable.getMessageClient(context).sendMessage(node.id, PATH_REQUEST, null)) }
+                    .onFailure { Log.w(TAG, "config request to ${node.displayName} failed", it) }
+            }
+        }
+        repeat(10) {
+            delay(1000)
+            if (runCatching { pull(context) }.getOrDefault(false)) return true
+        }
+        return false
+    }
+}
+
+class PhoneLinkService : WearableListenerService() {
+    override fun onDataChanged(events: DataEventBuffer) {
+        for (event in events) {
+            if (event.type == DataEvent.TYPE_CHANGED && event.dataItem.uri.path == PhoneLink.PATH_CONFIG) {
+                PhoneLink.save(this, DataMapItem.fromDataItem(event.dataItem).dataMap)
+            }
+        }
+    }
+}

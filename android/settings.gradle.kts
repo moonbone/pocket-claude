@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "pocket-claude"
-include(":app")
+include(":app", ":wear")
