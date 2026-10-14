@@ -41,7 +41,7 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
-        <!-- Server URL and token, synced from the phone app's Settings. -->
+        <!-- Server URL and token, synced from the phone app's Settings, and the phone's meeting recording state. -->
         <service
             android:name=".PhoneLinkService"
             android:exported="true">
@@ -51,8 +51,19 @@
                     android:host="*"
                     android:pathPrefix="/pocket/config"
                     android:scheme="wear" />
+                <data
+                    android:host="*"
+                    android:pathPrefix="/pocket/meeting/"
+                    android:scheme="wear" />
             </intent-filter>
         </service>
+
+        <!-- Start/stop a meeting recording on the phone, from the tile, complication or home screen. -->
+        <activity
+            android:name=".MeetingActivity"
+            android:exported="false"
+            android:taskAffinity=""
+            android:excludeFromRecents="true" />
 
         <service
             android:name=".tile.AskTileService"
@@ -67,6 +78,23 @@
             <meta-data
                 android:name="androidx.wear.tiles.PREVIEW"
                 android:resource="@drawable/ic_launcher" />
+        </service>
+
+        <service
+            android:name=".tile.MeetingComplicationService"
+            android:exported="true"
+            android:icon="@drawable/ic_record"
+            android:label="@string/meeting_complication_label"
+            android:permission="com.google.android.wearable.permission.BIND_COMPLICATION_PROVIDER">
+            <intent-filter>
+                <action android:name="android.support.wearable.complications.ACTION_COMPLICATION_UPDATE_REQUEST" />
+            </intent-filter>
+            <meta-data
+                android:name="android.support.wearable.complications.SUPPORTED_TYPES"
+                android:value="SHORT_TEXT,ICON,SMALL_IMAGE" />
+            <meta-data
+                android:name="android.support.wearable.complications.UPDATE_PERIOD_SECONDS"
+                android:value="0" />
         </service>
 
         <service

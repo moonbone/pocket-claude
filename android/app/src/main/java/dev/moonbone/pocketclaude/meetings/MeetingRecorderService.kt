@@ -9,6 +9,8 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.MediaRecorder
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -16,6 +18,7 @@ import androidx.core.content.ContextCompat
 import dev.moonbone.pocketclaude.MainActivity
 import dev.moonbone.pocketclaude.Prefs
 import dev.moonbone.pocketclaude.R
+import dev.moonbone.pocketclaude.WearSync
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import java.io.File
@@ -44,7 +47,7 @@ class MeetingRecorderService : Service() {
     }
 
     private fun start(requestedTitle: String) {
-        if (recorder != null) return
+        if (recorder != null) return WearSync.pushMeeting(this, started)
         started = System.currentTimeMillis()
         title = requestedTitle.ifBlank { "Meeting " + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(started)) }
         lang = Prefs(this).lang
@@ -68,16 +71,49 @@ class MeetingRecorderService : Service() {
             out.delete()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
+            WearSync.pushMeeting(this, null, "The phone couldn't open the microphone.")
             return
         }
         recorder = r
         _recordingSince.value = started
+        checkNotSilenced(r)
+    }
+
+    /**
+     * Started from the watch, Android may let the recording run but feed it
+     * silence (no microphone for apps in the background). A real room is never
+     * perfectly quiet, so five seconds of zero amplitude means exactly that.
+     * The watch is told it's recording only once real sound came in.
+     */
+    private fun checkNotSilenced(r: MediaRecorder) {
+        r.maxAmplitude // resets the peak
+        var checks = 0
+        val handler = Handler(Looper.getMainLooper())
+        handler.postDelayed(object : Runnable {
+            override fun run() {
+                if (recorder !== r) return
+                if (r.maxAmplitude > 0) return WearSync.pushMeeting(this@MeetingRecorderService, started)
+                if (++checks < 5) {
+                    handler.postDelayed(this, 1000)
+                    return
+                }
+                recorder = null
+                _recordingSince.value = null
+                runCatching { r.stop() }
+                r.release()
+                file?.delete()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                WearSync.pushMeeting(this@MeetingRecorderService, null, "Android gave the phone app a silent microphone. Open Pocket Claude on the phone once, then try again.")
+            }
+        }, 1000)
     }
 
     private fun finish() {
         val r = recorder
         recorder = null
         _recordingSince.value = null
+        WearSync.pushMeeting(this, null)
         if (r != null) {
             val stopped = runCatching { r.stop() }.isSuccess
             r.release()

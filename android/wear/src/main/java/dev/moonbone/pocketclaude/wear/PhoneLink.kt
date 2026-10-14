@@ -72,8 +72,10 @@ object PhoneLink {
 class PhoneLinkService : WearableListenerService() {
     override fun onDataChanged(events: DataEventBuffer) {
         for (event in events) {
-            if (event.type == DataEvent.TYPE_CHANGED && event.dataItem.uri.path == PhoneLink.PATH_CONFIG) {
-                PhoneLink.save(this, DataMapItem.fromDataItem(event.dataItem).dataMap)
+            if (event.type != DataEvent.TYPE_CHANGED) continue
+            when (event.dataItem.uri.path) {
+                PhoneLink.PATH_CONFIG -> PhoneLink.save(this, DataMapItem.fromDataItem(event.dataItem).dataMap)
+                PhoneRecording.PATH_STATE -> PhoneRecording.save(this, DataMapItem.fromDataItem(event.dataItem).dataMap)
             }
         }
     }

@@ -19,6 +19,7 @@ import androidx.wear.ongoing.Status
 import androidx.wear.tiles.TileService
 import androidx.wear.watchface.complications.datasource.ComplicationDataSourceUpdateRequester
 import dev.moonbone.pocketclaude.wear.tile.AskComplicationService
+import dev.moonbone.pocketclaude.wear.tile.MeetingComplicationService
 import dev.moonbone.pocketclaude.wear.tile.AskTileService
 
 /** Haptics: the reply is text on a wrist that may not be looked at, so it has to be felt. */
@@ -112,6 +113,7 @@ object Surfaces {
         runCatching { TileService.getUpdater(context).requestUpdate(AskTileService::class.java) }
         runCatching {
             ComplicationDataSourceUpdateRequester.create(context, ComponentName(context, AskComplicationService::class.java)).requestUpdateAll()
+            ComplicationDataSourceUpdateRequester.create(context, ComponentName(context, MeetingComplicationService::class.java)).requestUpdateAll()
         }
     }
 }

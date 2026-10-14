@@ -71,7 +71,7 @@
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
-        <!-- The watch app asks here for the server URL and token. -->
+        <!-- The watch app asks here for the server URL and token, and starts and stops meeting recordings. -->
         <service
             android:name=".WearSyncService"
             android:exported="true">
@@ -80,6 +80,10 @@
                 <data
                     android:host="*"
                     android:path="/pocket/config/request"
+                    android:scheme="wear" />
+                <data
+                    android:host="*"
+                    android:pathPrefix="/pocket/meeting/"
                     android:scheme="wear" />
             </intent-filter>
         </service>

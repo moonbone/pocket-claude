@@ -1,7 +1,9 @@
 package dev.moonbone.pocketclaude.wear.ui
 
 import androidx.compose.foundation.layout.fillMaxWidth
+import android.text.format.DateFormat
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -17,6 +19,8 @@ import androidx.wear.compose.material3.Text
 import androidx.wear.compose.material3.TitleCard
 import androidx.wear.compose.material3.lazy.transformedHeight
 import dev.moonbone.pocketclaude.wear.Ask
+import dev.moonbone.pocketclaude.wear.PhoneRecording
+import dev.moonbone.pocketclaude.wear.MeetingActivity
 import dev.moonbone.pocketclaude.wear.Phase
 import dev.moonbone.pocketclaude.wear.R
 import dev.moonbone.pocketclaude.wear.Settings
@@ -28,6 +32,11 @@ fun HomeScreen(onTalk: () -> Unit, onType: () -> Unit, onOpen: (String) -> Unit)
     val settings = remember(settingsVersion) { Settings(context) }
     val state by Ask.state.collectAsState()
     val inFlight by Ask.inFlight.collectAsState()
+    val meeting by PhoneRecording.state.collectAsState()
+    LaunchedEffect(Unit) {
+        PhoneRecording.current(context)
+        runCatching { PhoneRecording.pull(context) }
+    }
 
     ScrollScreen(
         edgeButton = {
@@ -46,6 +55,18 @@ fun HomeScreen(onTalk: () -> Unit, onType: () -> Unit, onOpen: (String) -> Unit)
                     secondary = "Get the token from the phone",
                     colors = ButtonDefaults.buttonColors(),
                 ) { onOpen("settings") }
+            }
+        }
+        if (settings.configured) {
+            item {
+                val since = meeting?.since
+                MenuButton(
+                    if (since != null) "Stop recording" else "Record meeting",
+                    if (since != null) R.drawable.ic_stop else R.drawable.ic_record,
+                    spec,
+                    secondary = if (since != null) "On the phone since ${DateFormat.getTimeFormat(context).format(since)}" else "Records on the phone",
+                    colors = if (since != null) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
+                ) { context.startActivity(MeetingActivity.intent(context, start = since == null)) }
             }
         }
         val showLast = inFlight > 0 || state.phase == Phase.Done || state.phase == Phase.Failed

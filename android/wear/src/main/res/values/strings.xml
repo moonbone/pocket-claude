@@ -4,4 +4,5 @@
     <string name="tile_label">Ask Claude</string>
     <string name="tile_description">Talk to Claude, see the last reply</string>
     <string name="complication_label">Ask Claude</string>
+    <string name="meeting_complication_label">Record meeting</string>
 </resources>
