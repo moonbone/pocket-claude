@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Smartphone
 import androidx.compose.material.icons.filled.Stop
@@ -49,6 +50,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -149,7 +151,8 @@ fun ConversationView(conversation: Conversation, modifier: Modifier = Modifier, 
             OutlinedTextField(
                 value = typed,
                 onValueChange = { typed = it },
-                modifier = Modifier.weight(1f),
+                // Going for the keyboard means typing instead: drop the open mic and what it heard.
+                modifier = Modifier.weight(1f).onFocusChanged { if (it.isFocused && state.phase == Phase.Listening) conversation.stop() },
                 placeholder = { Text("Or type…") },
                 maxLines = 3,
             )
@@ -157,6 +160,9 @@ fun ConversationView(conversation: Conversation, modifier: Modifier = Modifier, 
                 enabled = typed.isNotBlank() && state.phase != Phase.Thinking,
                 onClick = { conversation.submit(typed.trim()); typed = "" },
             ) { Icon(Icons.AutoMirrored.Filled.Send, "Send") }
+            if (state.phase == Phase.Listening) {
+                IconButton(onClick = { conversation.stop() }) { Icon(Icons.Default.Close, "Cancel") }
+            }
             FloatingActionButton(onClick = { if (state.phase == Phase.Listening) conversation.finishListening() else conversation.listen() }) {
                 if (state.phase == Phase.Listening) Icon(Icons.Default.Stop, "Stop") else Icon(Icons.Default.Mic, "Speak")
             }
