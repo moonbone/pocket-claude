@@ -198,10 +198,21 @@ class Listener(
 
 private const val RATE = 16_000
 
+// End-pointing, in 100 ms chunks. A 2 s pause ends the request: shorter cut
+// people off while they thought mid-sentence.
+private const val END_QUIET_CHUNKS = 20
+private const val NO_SPEECH_CHUNKS = 80
+private const val MAX_CHUNKS = 300
+private const val START_FACTOR = 2.5
+private const val KEEP_FACTOR = 1.5
+private const val MIN_START = 400.0
+private const val MIN_KEEP = 250.0
+private const val MAX_FLOOR = 1500.0
+
 /**
- * Records one utterance as 16 kHz mono WAV. Ends after ~1.2 s of quiet once
- * speech has started, at 20 s, or when [stop] is set. Returns null if nobody
- * spoke within 6 s.
+ * Records one utterance as 16 kHz mono WAV. Ends after a 2 s pause once
+ * speech has started, at 30 s, or when [stop] is set. Returns null if nobody
+ * spoke within 8 s.
  */
 @RequiresPermission(Manifest.permission.RECORD_AUDIO)
 private fun recordUtterance(stop: AtomicBoolean): ByteArray? {
@@ -215,11 +226,15 @@ private fun recordUtterance(stop: AtomicBoolean): ByteArray? {
     var spoke = false
     var quietChunks = 0
     var chunks = 0
+    var ended = "max length"
     try {
         rec.startRecording()
-        while (!stop.get() && chunks < 200) {
+        while (!stop.get() && chunks < MAX_CHUNKS) {
             val n = rec.read(buf, 0, chunk)
-            if (n <= 0) break
+            if (n <= 0) {
+                ended = "read error"
+                break
+            }
             chunks++
             val bytes = ByteBuffer.allocate(n * 2).order(ByteOrder.LITTLE_ENDIAN)
             var sum = 0.0
@@ -230,25 +245,32 @@ private fun recordUtterance(stop: AtomicBoolean): ByteArray? {
             pcm.write(bytes.array())
             val rms = sqrt(sum / n)
             peak = maxOf(peak, rms)
-            // The quietest of the first 300 ms sets the room's noise level, so
-            // talking straight away doesn't count as background noise.
-            if (chunks <= 3) {
-                noiseFloor = minOf(noiseFloor, rms)
-                continue
-            }
-            val loud = rms > maxOf(noiseFloor * 2.5, 400.0)
-            if (loud) {
+            // The first 100 ms can hold the start buzz or the tap; skip it. Until
+            // speech starts, the quietest moment so far is the room's noise level,
+            // capped so that talking straight away can't pass for background noise.
+            if (chunks == 1) continue
+            if (!spoke) noiseFloor = minOf(noiseFloor, rms, MAX_FLOOR)
+            if (chunks <= 4) continue
+            // Hysteresis: speech must be clearly loud to start, but softer words
+            // and trailing syllables still count as talking once it has.
+            val talking = if (spoke) rms > maxOf(noiseFloor * KEEP_FACTOR, MIN_KEEP) else rms > maxOf(noiseFloor * START_FACTOR, MIN_START)
+            if (talking) {
                 spoke = true
                 quietChunks = 0
-            } else if (spoke && ++quietChunks >= 12) {
+            } else if (spoke && ++quietChunks >= END_QUIET_CHUNKS) {
+                ended = "pause"
                 break
             }
-            if (!spoke && chunks >= 60) break
+            if (!spoke && chunks >= NO_SPEECH_CHUNKS) {
+                ended = "no speech"
+                break
+            }
         }
+        if (stop.get()) ended = "stopped"
     } finally {
         rec.stop()
         rec.release()
-        Log.i(TAG, "recorded ${chunks * 100} ms, noise=${noiseFloor.toInt()} peak=${peak.toInt()} spoke=$spoke stopped=${stop.get()}")
+        Log.i(TAG, "recorded ${chunks * 100} ms, ended=$ended noise=${noiseFloor.toInt()} peak=${peak.toInt()} spoke=$spoke")
     }
     if (!spoke && !stop.get()) return null
     return wav(pcm.toByteArray())
