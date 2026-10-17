@@ -1,5 +1,6 @@
 const { runClaude, dateContext, CALENDAR_RULES, CALENDAR_TOOLS } = require('./claude');
 const { startRemoteSession } = require('./remote');
+const { COFFEE_TAG, runCoffee } = require('./home');
 const log = require('./logger');
 
 // Adapted from ~/git/wa-bot/src/assistant.js.
@@ -23,6 +24,40 @@ const ALLOWED_TOOLS = [...Object.values(CALENDAR_TOOLS), 'WebSearch'];
 // reach the owner's computer or files.
 function canHandOff(source, screen) {
   return source === 'voice' && !screen;
+}
+
+// Same trust rule as a handoff: only the owner's own words may switch devices,
+// never a meeting action item or a request that carries the screen.
+function coffeeInstructions() {
+  return [
+    "You can control the owner's espresso machine (La Marzocco Linea Mini) by ending your",
+    'reply with <coffee action="on"/>, <coffee action="off"/> or <coffee action="status"/>',
+    '(status = whether it is on). The machine is switched after you reply and its real',
+    'state is appended automatically, so do not claim or guess the result yourself, and',
+    'never hand off for turning the coffee machine on or off. In <speak>, just say you are',
+    'turning it on or off (or checking it).',
+    '',
+  ].join('\n');
+}
+
+async function runDeviceActions(reply, { source, screen, lang }) {
+  const actions = [...reply.matchAll(COFFEE_TAG)].map((m) => m[1]);
+  const text = reply.replace(COFFEE_TAG, '').trim();
+  if (!actions.length) return reply;
+  if (!canHandOff(source, screen)) {
+    log.error(`ignored coffee tag in a ${screen ? 'screen' : source} request`);
+    return text;
+  }
+  const action = actions[actions.length - 1];
+  try {
+    const result = await runCoffee(action, lang);
+    log.info(`coffee action=${action}`, `result=${JSON.stringify(result)}`);
+    return text ? `${text}\n\n${result}` : result;
+  } catch (err) {
+    log.error(`coffee action=${action} failed`, err);
+    const failed = lang?.startsWith('en') ? "⚠️ I couldn't reach the coffee machine." : '⚠️ לא הצלחתי לגשת למכונת הקפה.';
+    return `${text}\n\n${failed}`.trim();
+  }
 }
 
 function screenSection(screen) {
@@ -88,6 +123,7 @@ function buildPrompt({ text, lang, source, meeting, screen }) {
     'requested time, with a notification at the event time.',
     'You can use WebSearch when the request needs current information.',
     '',
+    canHandOff(source, screen) ? coffeeInstructions() : '',
     canHandOff(source, screen) ? handoffInstructions() : "You cannot run commands or reach the owner's computer.\n",
     screen ? screenSection(screen) : '',
     'There is no conversation history: every request is handled fresh. Prefer acting with',
@@ -151,7 +187,8 @@ async function assist({ text, lang, source = 'voice', meeting = null, screen = n
     timeout: 240000,
   });
   const { speak, reply } = parseReply(raw);
-  return { speak, ...(await launchHandoff(reply, source, screen)) };
+  const withDevices = await runDeviceActions(reply, { source, screen, lang });
+  return { speak, ...(await launchHandoff(withDevices, source, screen)) };
 }
 
 module.exports = { assist, buildPrompt, parseReply };
