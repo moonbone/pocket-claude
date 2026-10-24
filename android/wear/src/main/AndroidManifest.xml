@@ -61,7 +61,7 @@
         <!-- Start/stop a meeting recording on the phone, from the tile, complication or home screen. -->
         <activity
             android:name=".MeetingActivity"
-            android:exported="false"
+            android:exported="true"
             android:taskAffinity=""
             android:excludeFromRecents="true" />
 
