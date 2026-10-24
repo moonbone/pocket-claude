@@ -24,7 +24,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val file = File(inputData.getString(KEY_PATH) ?: return Result.failure())
         if (!file.exists()) return Result.failure()
         return try {
-            withContext(Dispatchers.IO) {
+            val meeting = withContext(Dispatchers.IO) {
                 Api(applicationContext).uploadMeeting(
                     file,
                     inputData.getString(KEY_TITLE).orEmpty(),
@@ -33,6 +33,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 )
             }
             file.delete()
+            MeetingDoneWorker.enqueue(applicationContext, meeting.id)
             Result.success()
         } catch (e: ApiException) {
             // 4xx other than auth means the server will never take this file; keep it on disk anyway.

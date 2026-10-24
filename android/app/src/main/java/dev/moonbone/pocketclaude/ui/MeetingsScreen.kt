@@ -55,8 +55,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
-fun MeetingsScreen() {
+fun MeetingsScreen(open: String? = null, onOpened: () -> Unit = {}) {
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(open) {
+        if (open != null) {
+            openId = open
+            onOpened()
+        }
+    }
     val id = openId
     if (id == null) MeetingList(onOpen = { openId = it }) else MeetingDetail(id, onBack = { openId = null })
 }

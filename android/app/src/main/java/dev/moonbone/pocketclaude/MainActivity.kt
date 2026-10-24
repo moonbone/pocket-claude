@@ -1,6 +1,7 @@
 package dev.moonbone.pocketclaude
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -26,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -39,12 +41,23 @@ import dev.moonbone.pocketclaude.ui.TalkScreen
 
 class MainActivity : ComponentActivity() {
     private lateinit var conversation: Conversation
+    private val openMeeting = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         conversation = Conversation(this)
-        setContent { PocketTheme { App(conversation) } }
+        if (savedInstanceState == null) openMeeting.value = intent.getStringExtra(EXTRA_MEETING)
+        setContent { PocketTheme { App(conversation, openMeeting.value) { openMeeting.value = null } } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        intent.getStringExtra(EXTRA_MEETING)?.let { openMeeting.value = it }
+    }
+
+    companion object {
+        const val EXTRA_MEETING = "meeting"
     }
 
     override fun onStop() {
@@ -59,7 +72,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun App(conversation: Conversation) {
+private fun App(conversation: Conversation, openMeeting: String?, onMeetingOpened: () -> Unit) {
     val context = LocalContext.current
     val askPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
     LaunchedEffect(Unit) {
@@ -73,6 +86,7 @@ private fun App(conversation: Conversation) {
     val tabs = listOf("Talk" to Icons.Default.Mic, "History" to Icons.Default.History, "Meetings" to Icons.Default.Groups, "Settings" to Icons.Default.Settings)
     // First run goes straight to Settings: nothing works without the token.
     var tab by rememberSaveable { mutableIntStateOf(if (Prefs(context).token.isEmpty()) 3 else 0) }
+    LaunchedEffect(openMeeting) { if (openMeeting != null) tab = 2 }
     Scaffold(
         bottomBar = {
             NavigationBar {
@@ -86,7 +100,7 @@ private fun App(conversation: Conversation) {
             when (tab) {
                 0 -> TalkScreen(conversation)
                 1 -> HistoryScreen()
-                2 -> MeetingsScreen()
+                2 -> MeetingsScreen(openMeeting, onMeetingOpened)
                 else -> SettingsScreen()
             }
         }
