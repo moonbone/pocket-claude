@@ -10,7 +10,7 @@ const HOME = os.homedir();
 // home directory and mount in only what `claude` genuinely needs to run.
 // Nothing else on the filesystem exists as far as the sandboxed process is
 // concerned — no .env, no ssh keys, no project files.
-function sandboxArgs({ mediaDir, configCopy }) {
+function sandboxArgs({ mediaDir, configCopy, credsDir }) {
   const args = [
     // The parent process has POCKET_TOKEN and STT_TOKEN in its
     // environment, and bwrap inherits the environment by default. /proc is
@@ -50,10 +50,16 @@ function sandboxArgs({ mediaDir, configCopy }) {
   // single-use refresh token in the file without saving the new one — and from
   // then on every claude on the machine is logged out until /login. A
   // long-lived `claude setup-token` token needs no refresh, so prefer it.
-  // Except with the calendar: claude.ai connectors don't load under a
-  // setup-token (verified 2026-10-13, the tools list comes back empty), so
-  // those runs need the full login and accept the refresh-token risk.
-  if (process.env.CLAUDE_CODE_OAUTH_TOKEN && !configCopy) {
+  //
+  // Except for calendar runs: claude.ai connectors don't load under a
+  // setup-token (verified 2026-10-13, the tools list comes back empty). Those
+  // runs get a writable directory as ~/.claude holding a copy of the real
+  // credentials; a refresh lands in the copy and runClaude syncs it back
+  // afterwards. The token must not be set here, since it would take precedence
+  // over the file.
+  if (credsDir) {
+    args.push('--bind', credsDir, `${HOME}/.claude`);
+  } else if (process.env.CLAUDE_CODE_OAUTH_TOKEN) {
     args.push('--setenv', 'CLAUDE_CODE_OAUTH_TOKEN', process.env.CLAUDE_CODE_OAUTH_TOKEN);
   } else {
     args.push('--ro-bind', `${HOME}/.claude/.credentials.json`, `${HOME}/.claude/.credentials.json`);

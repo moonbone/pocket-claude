@@ -5,6 +5,9 @@ const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
 const { sandboxArgs, HOME } = require('./sandbox');
+const log = require('./logger');
+
+const CREDENTIALS = path.join(HOME, '.claude', '.credentials.json');
 
 const TIMEZONE = process.env.PC_TIMEZONE || 'Asia/Jerusalem';
 
@@ -48,6 +51,46 @@ const CALENDAR_RULES = [
   `- Create events in the ${TIMEZONE} timezone.`,
 ].join('\n');
 
+// If the sandboxed claude refreshed its access token, the refresh token in the
+// real credentials file is now spent: copy the new pair back, or every claude on
+// the machine is logged out. Skipped if the real file changed meanwhile (another
+// claude refreshed — its pair is the live one), and the copy is checked before
+// it's trusted, since the sandbox could have written anything into it.
+function syncCredentials(original, copyPath) {
+  let updated;
+  try {
+    updated = fs.readFileSync(copyPath, 'utf8');
+  } catch {
+    return;
+  }
+  if (updated === original) return;
+
+  try {
+    const next = JSON.parse(updated).claudeAiOauth;
+    const prev = JSON.parse(original).claudeAiOauth;
+    const valid =
+      next &&
+      typeof next.accessToken === 'string' &&
+      typeof next.refreshToken === 'string' &&
+      typeof next.expiresAt === 'number' &&
+      next.expiresAt > prev.expiresAt;
+    if (!valid) {
+      log.error('sandbox credentials changed but look wrong; not syncing back');
+      return;
+    }
+    if (fs.readFileSync(CREDENTIALS, 'utf8') !== original) {
+      log.info('credentials changed outside the sandbox during the run; keeping those');
+      return;
+    }
+    const tmp = `${CREDENTIALS}.pocket-claude-${process.pid}`;
+    fs.writeFileSync(tmp, updated, { mode: 0o600 });
+    fs.renameSync(tmp, CREDENTIALS);
+    log.info('synced refreshed credentials back from the sandbox');
+  } catch (err) {
+    log.error('failed to sync sandbox credentials', err);
+  }
+}
+
 // Runs `claude -p` inside the bwrap sandbox. `calendar` hands the sandbox a
 // disposable copy of ~/.claude.json, which is where the calendar connector is
 // configured — so the connector works without exposing the real file to
@@ -61,18 +104,26 @@ const CALENDAR_RULES = [
 // stdin, so seeing them doesn't need the Read tool and a run can stay without
 // any file access.
 function runClaude({ prompt, allowedTools = [], tools = null, images = [], mediaDir = null, calendar = false, timeout = 120000 }) {
-  let configCopy;
+  let tmpDir, configCopy, credsDir, credsOriginal;
   if (calendar) {
-    configCopy = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pocket-claude-cfg-')), 'claude.json');
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pocket-claude-cfg-'));
+    configCopy = path.join(tmpDir, 'claude.json');
     fs.copyFileSync(path.join(HOME, '.claude.json'), configCopy);
     fs.chmodSync(configCopy, 0o600);
+
+    // A copy of the OAuth credentials in a writable ~/.claude, synced back
+    // after the run (see syncCredentials and sandbox.js).
+    credsDir = path.join(tmpDir, 'dot-claude');
+    fs.mkdirSync(credsDir, { mode: 0o700 });
+    credsOriginal = fs.readFileSync(CREDENTIALS, 'utf8');
+    fs.writeFileSync(path.join(credsDir, '.credentials.json'), credsOriginal, { mode: 0o600 });
   }
 
   // The sandbox gives claude a tmpfs HOME, so ~/.claude/settings.json is not
   // visible and its model/effort preferences do not apply. Pass them explicitly
   // or the run silently falls back to the default model.
   const args = [
-    ...sandboxArgs({ mediaDir, configCopy }),
+    ...sandboxArgs({ mediaDir, configCopy, credsDir }),
     'claude',
     '-p',
     ...(images.length ? ['--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'] : [prompt, '--output-format', 'text']),
@@ -86,8 +137,9 @@ function runClaude({ prompt, allowedTools = [], tools = null, images = [], media
 
   return new Promise((resolve, reject) => {
     const child = execFile('bwrap', args, { timeout, maxBuffer: 10 * 1024 * 1024 }, (error, stdout, stderr) => {
-      if (configCopy) {
-        fs.rm(path.dirname(configCopy), { recursive: true, force: true }, () => {});
+      if (tmpDir) {
+        syncCredentials(credsOriginal, path.join(credsDir, '.credentials.json'));
+        fs.rm(tmpDir, { recursive: true, force: true }, () => {});
       }
       // claude -p reports its own failures (auth, API errors) on stdout, so
       // stderr alone can be just noise — keep both.
