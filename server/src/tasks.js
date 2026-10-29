@@ -7,16 +7,37 @@ const log = require('./logger');
 // writes a suggestion per task plus, when it has something worth saying, a
 // short message the phone shows as a notification.
 //
+// Each task also has a thread: Claude's suggestions and the owner's replies.
+// When the owner writes on a task, Claude answers on it, so the two keep
+// working the task forward; the hourly review reads the thread too.
+//
 // A review takes longer than CloudFront's 30s timeout, so it's a job the
 // phone polls, like commands. Status: running → done, or error.
 
 const STATUSES = ['todo', 'doing', 'done'];
 const KEEP_REVIEWS = 50;
+const KEEP_MESSAGES = 100;
+const PROMPT_MESSAGES = 30;
 
 const tasks = new Store('tasks');
 const reviews = new Store('reviews');
 for (const review of reviews.list()) {
   if (review.status === 'running') reviews.update(review.id, { status: 'error', error: 'interrupted by a server restart' });
+}
+for (const task of tasks.list()) {
+  if (task.replying) tasks.update(task.id, { replying: false, replyError: 'interrupted by a server restart' });
+}
+
+function addMessage(id, from, text, fields = {}) {
+  const task = tasks.get(id);
+  const thread = [...(task.thread || []), { from, text, at: new Date().toISOString() }].slice(-KEEP_MESSAGES);
+  return tasks.update(id, { ...fields, thread });
+}
+
+// The thread as the prompt shows it: the last messages, oldest first.
+function threadLines(task) {
+  return (task.thread || []).slice(-PROMPT_MESSAGES)
+    .map((m) => `[${m.at}] ${m.from === 'owner' ? 'OWNER' : 'YOU'}: ${m.text}`);
 }
 
 // Picks the editable fields out of a request body; null if one is invalid.
@@ -57,6 +78,7 @@ function reviewPrompt(open, lastMessage) {
     lastEdited: t.edited,
     previousSuggestion: t.suggestion || undefined,
     previousSuggestionAt: t.suggested || undefined,
+    conversation: t.thread?.length ? threadLines(t) : undefined,
   }));
   return [
     "You are the owner's personal assistant, helping them manage and make progress on their",
@@ -70,6 +92,8 @@ function reviewPrompt(open, lastMessage) {
     'WebSearch when current information would make a suggestion clearly better.',
     'Keep a task\'s previous suggestion (repeat it as is) unless you have something better or',
     'its situation changed; do not reword for the sake of it.',
+    'Some tasks have a conversation between you and the owner about them: take what the owner',
+    'said there into account (what they did, what is blocking them, what they decided).',
     '',
     'Then decide whether to notify the owner now. Notify only when it is worth interrupting',
     'them: a task that has been in progress or waiting for a long time, a good moment for a',
@@ -116,8 +140,8 @@ async function runReview(id, open) {
     const now = new Date().toISOString();
     for (const s of suggestions) {
       const task = tasks.get(s.id);
-      if (task && task.status !== 'done' && s.text.trim() && s.text.trim() !== task.suggestion) {
-        tasks.update(task.id, { suggestion: s.text.trim(), suggested: now });
+      if (task && task.status !== 'done' && !task.replying && s.text.trim() && s.text.trim() !== task.suggestion) {
+        addMessage(task.id, 'claude', s.text.trim(), { suggestion: s.text.trim(), suggested: now });
       }
     }
     reviews.update(id, { status: 'done', message });
@@ -142,4 +166,74 @@ function startReview() {
   return review;
 }
 
-module.exports = { tasks, reviews, taskFields, startReview, parseReview };
+function replyPrompt(task) {
+  return [
+    "You are the owner's personal assistant, working with them on one task from their task",
+    'list. Below are the task and your conversation about it so far; the last message is the',
+    "owner's, and you are answering it.",
+    '',
+    dateContext(),
+    '',
+    'Help them move the task forward: answer what they asked, take in what they told you',
+    '(progress, blockers, decisions), and say what the next concrete step is. You may use',
+    'WebSearch when current information would make the answer clearly better.',
+    '',
+    'Reply with ONLY a JSON object, no code fence, in this shape:',
+    '{"reply": "...", "suggestion": "..."}',
+    '- reply: your answer, as plain text (no markdown headers), as short as it can be.',
+    '- suggestion: one or two sentences, the next step on this task as things stand now.',
+    '  It is shown on the task in the list.',
+    "Write in the owner's language (Hebrew unless they write in English).",
+    '',
+    '--- TASK ---',
+    JSON.stringify({
+      title: task.title,
+      notes: task.notes || undefined,
+      status: { todo: 'to do', doing: 'in progress', done: 'done' }[task.status],
+      created: task.created,
+    }),
+    '--- CONVERSATION ---',
+    ...threadLines(task),
+    '--- END ---',
+  ].join('\n');
+}
+
+function parseReply(raw) {
+  try {
+    const parsed = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1));
+    const reply = String(parsed.reply || '').trim();
+    if (reply) return { reply, suggestion: String(parsed.suggestion || '').trim() };
+  } catch {}
+  // Better the answer without an updated suggestion than no answer.
+  return { reply: raw.trim(), suggestion: '' };
+}
+
+async function runReply(id) {
+  try {
+    const raw = await runClaude({
+      prompt: replyPrompt(tasks.get(id)),
+      tools: ['WebSearch'],
+      allowedTools: ['WebSearch'],
+      timeout: 300000,
+    });
+    const { reply, suggestion } = parseReply(raw);
+    if (!tasks.get(id)) return;
+    const now = new Date().toISOString();
+    addMessage(id, 'claude', reply, { replying: false, ...(suggestion && { suggestion, suggested: now }) });
+    log.info(`task reply done id=${id}`, `chars=${reply.length}`);
+  } catch (err) {
+    log.error(`task reply id=${id} failed`, err);
+    if (tasks.get(id)) tasks.update(id, { replying: false, replyError: 'Claude failed to answer' });
+  }
+}
+
+// The owner writes on a task; Claude answers in the background (the phone
+// polls the task until `replying` is false).
+function postMessage(id, text) {
+  const task = addMessage(id, 'owner', text, { replying: true, replyError: null });
+  log.info(`task message id=${id}`, `text=${JSON.stringify(text)}`);
+  runReply(id);
+  return task;
+}
+
+module.exports = { tasks, reviews, taskFields, startReview, postMessage, parseReview, parseReply };

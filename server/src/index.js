@@ -7,7 +7,7 @@ const express = require('express');
 const { assist } = require('./assistant');
 const { addScreen, takeScreen } = require('./screens');
 const { Store } = require('./jobs');
-const { tasks, reviews, taskFields, startReview } = require('./tasks');
+const { tasks, reviews, taskFields, startReview, postMessage } = require('./tasks');
 const { meetings, createMeeting, resume, publicMeeting, transcribeShort, AUDIO_DIR } = require('./meetings');
 const log = require('./logger');
 
@@ -181,6 +181,22 @@ app.post('/pc/api/tasks', express.json(), (req, res) => {
   const fields = taskFields(req.body || {}, { create: true });
   if (!fields) return res.status(400).json({ error: 'a title is required; status is todo, doing or done' });
   res.status(201).json(tasks.create(fields));
+});
+
+app.get('/pc/api/tasks/:id', (req, res) => {
+  const task = tasks.get(req.params.id);
+  if (!task) return res.status(404).json({ error: 'no such task' });
+  res.json(task);
+});
+
+// A message from the owner on a task; Claude's answer lands in the task's thread.
+app.post('/pc/api/tasks/:id/messages', express.json(), (req, res) => {
+  const task = tasks.get(req.params.id);
+  if (!task) return res.status(404).json({ error: 'no such task' });
+  const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+  if (!text) return res.status(400).json({ error: 'text is required' });
+  if (task.replying) return res.status(409).json({ error: 'Claude is still answering' });
+  res.status(202).json(postMessage(task.id, text.slice(0, 4000)));
 });
 
 app.patch('/pc/api/tasks/:id', express.json(), (req, res) => {

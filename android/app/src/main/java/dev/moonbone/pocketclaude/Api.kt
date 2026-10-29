@@ -67,7 +67,23 @@ data class TaskItem(
     /** Claude's latest idea for the next step, from the hourly review. */
     val suggestion: String? = null,
     val suggested: String? = null,
+    /** Claude's suggestions and the owner's replies, oldest first. */
+    val thread: List<TaskMessage> = emptyList(),
+    /** Claude is answering the owner's last message. */
+    val replying: Boolean = false,
+    val replyError: String? = null,
 )
+
+@Serializable
+data class TaskMessage(
+    /** owner or claude. */
+    val from: String,
+    val text: String,
+    val at: String? = null,
+)
+
+@Serializable
+private data class TaskMessageRequest(val text: String)
 
 @Serializable
 data class TaskReview(
@@ -172,6 +188,12 @@ class Api(context: Context) {
     }
 
     suspend fun tasks(): List<TaskItem> = json.decodeFromString(get("/tasks"))
+
+    suspend fun task(id: String): TaskItem = json.decodeFromString(get("/tasks/$id"))
+
+    /** Writes on a task. Claude answers in the background: poll [task] until `replying` is false. */
+    suspend fun sendTaskMessage(id: String, text: String): TaskItem =
+        json.decodeFromString(post("/tasks/$id/messages", json.encodeToString(TaskMessageRequest.serializer(), TaskMessageRequest(text))))
 
     suspend fun addTask(title: String, notes: String): TaskItem =
         json.decodeFromString(post("/tasks", taskJson.encodeToString(TaskRequest.serializer(), TaskRequest(title, notes))))

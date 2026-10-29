@@ -1,20 +1,29 @@
 package dev.moonbone.pocketclaude.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -43,6 +52,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import dev.moonbone.pocketclaude.Api
 import dev.moonbone.pocketclaude.TaskItem
+import dev.moonbone.pocketclaude.TaskMessage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -50,13 +60,19 @@ private val STATUSES = listOf("todo" to "To do", "doing" to "Doing", "done" to "
 
 @Composable
 fun TasksScreen() {
+    var openId by rememberSaveable { mutableStateOf<String?>(null) }
+    val id = openId
+    if (id == null) TaskList(onOpen = { openId = it }) else TaskDetail(id, onBack = { openId = null })
+}
+
+@Composable
+private fun TaskList(onOpen: (String) -> Unit) {
     val context = LocalContext.current
     val api = remember { Api(context) }
     val scope = rememberCoroutineScope()
     var tasks by remember { mutableStateOf<List<TaskItem>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
     var newTitle by rememberSaveable { mutableStateOf("") }
-    var editing by remember { mutableStateOf<TaskItem?>(null) }
     var showDone by rememberSaveable { mutableStateOf(false) }
     var reviewing by remember { mutableStateOf(false) }
     var reviewMessage by remember { mutableStateOf<String?>(null) }
@@ -144,13 +160,16 @@ fun TasksScreen() {
         val doing = tasks.filter { it.status == "doing" }
         val todo = tasks.filter { it.status == "todo" }
         val done = tasks.filter { it.status == "done" }.sortedByDescending { it.done }
+        val card: @Composable (TaskItem) -> Unit = { t ->
+            TaskCard(t, onOpen = { onOpen(t.id) }, onStatus = { s -> change { api.updateTask(t.id, status = s) } })
+        }
         if (doing.isNotEmpty()) {
             item { Text("In progress", style = MaterialTheme.typography.titleMedium) }
-            items(doing, key = { it.id }) { t -> TaskCard(t, onEdit = { editing = t }, onStatus = { s -> change { api.updateTask(t.id, status = s) } }) }
+            items(doing, key = { it.id }) { card(it) }
         }
         if (todo.isNotEmpty()) {
             item { Text("To do", style = MaterialTheme.typography.titleMedium) }
-            items(todo, key = { it.id }) { t -> TaskCard(t, onEdit = { editing = t }, onStatus = { s -> change { api.updateTask(t.id, status = s) } }) }
+            items(todo, key = { it.id }) { card(it) }
         }
         if (tasks.isEmpty() && error == null) {
             item { Text("No tasks yet. Add one above.", style = MaterialTheme.typography.bodyMedium) }
@@ -161,32 +180,28 @@ fun TasksScreen() {
                     Text(if (showDone) "Hide done (${done.size})" else "Show done (${done.size})")
                 }
             }
-            if (showDone) {
-                items(done, key = { it.id }) { t -> TaskCard(t, onEdit = { editing = t }, onStatus = { s -> change { api.updateTask(t.id, status = s) } }) }
-            }
+            if (showDone) items(done, key = { it.id }) { card(it) }
         }
-    }
-
-    editing?.let { t ->
-        EditTaskDialog(
-            task = t,
-            onDismiss = { editing = null },
-            onSave = { title, notes ->
-                editing = null
-                change { api.updateTask(t.id, title = title, notes = notes) }
-            },
-            onDelete = {
-                editing = null
-                change { api.deleteTask(t.id) }
-            },
-        )
     }
 }
 
 @Composable
-private fun TaskCard(task: TaskItem, onEdit: () -> Unit, onStatus: (String) -> Unit) {
+private fun StatusChips(task: TaskItem, onStatus: (String) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        STATUSES.forEach { (status, label) ->
+            FilterChip(
+                selected = task.status == status,
+                onClick = { if (task.status != status) onStatus(status) },
+                label = { Text(label) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun TaskCard(task: TaskItem, onOpen: () -> Unit, onStatus: (String) -> Unit) {
     val done = task.status == "done"
-    Card(Modifier.fillMaxWidth().clickable(onClick = onEdit)) {
+    Card(Modifier.fillMaxWidth().clickable(onClick = onOpen)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 task.title,
@@ -194,7 +209,12 @@ private fun TaskCard(task: TaskItem, onEdit: () -> Unit, onStatus: (String) -> U
                 textDecoration = if (done) TextDecoration.LineThrough else null,
             )
             if (!task.notes.isNullOrBlank()) Text(task.notes, style = MaterialTheme.typography.bodySmall)
-            if (!done && !task.suggestion.isNullOrBlank()) {
+            if (task.replying) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CircularProgressIndicator(Modifier.size(16.dp))
+                    Text("Claude is answering…", style = MaterialTheme.typography.bodySmall)
+                }
+            } else if (!done && !task.suggestion.isNullOrBlank()) {
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     shape = CardDefaults.shape,
@@ -206,14 +226,150 @@ private fun TaskCard(task: TaskItem, onEdit: () -> Unit, onStatus: (String) -> U
                     }
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                STATUSES.forEach { (status, label) ->
-                    FilterChip(
-                        selected = task.status == status,
-                        onClick = { if (task.status != status) onStatus(status) },
-                        label = { Text(label) },
-                    )
+            StatusChips(task, onStatus)
+        }
+    }
+}
+
+/** One task: its status, notes, and the conversation with Claude about it. */
+@Composable
+private fun TaskDetail(id: String, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val api = remember { Api(context) }
+    val scope = rememberCoroutineScope()
+    var task by remember { mutableStateOf<TaskItem?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var draft by rememberSaveable(id) { mutableStateOf("") }
+    var editing by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    BackHandler(onBack = onBack)
+
+    fun change(block: suspend () -> TaskItem?) {
+        scope.launch {
+            try {
+                block()?.let { task = it }
+                error = null
+            } catch (e: Exception) {
+                error = e.message ?: e.toString()
+            }
+        }
+    }
+
+    // Polls fast while Claude is answering, slowly otherwise (the hourly review can add to the
+    // thread). Keyed on `replying` so sending a message switches to fast polling right away.
+    LaunchedEffect(id, task?.replying) {
+        while (true) {
+            try {
+                task = api.task(id)
+                error = null
+            } catch (e: Exception) {
+                error = e.message ?: e.toString()
+            }
+            delay(if (task?.replying == true) 2000 else 30_000)
+        }
+    }
+
+    val t = task
+    // Tasks from before threads existed have a suggestion but no thread: show it as the first message.
+    val thread = when {
+        t == null -> emptyList()
+        t.thread.isEmpty() && !t.suggestion.isNullOrBlank() -> listOf(TaskMessage("claude", t.suggestion, t.suggested))
+        else -> t.thread
+    }
+    LaunchedEffect(thread.size, t?.replying) {
+        if (thread.isNotEmpty()) listState.animateScrollToItem(listState.layoutInfo.totalItemsCount - 1)
+    }
+
+    Column(Modifier.fillMaxSize().imePadding()) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+            Text(t?.title ?: "Task", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            IconButton(enabled = t != null, onClick = { editing = true }) { Icon(Icons.Default.Edit, "Edit") }
+        }
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.weight(1f),
+        ) {
+            if (t != null) {
+                item { StatusChips(t) { s -> change { api.updateTask(id, status = s) } } }
+                if (!t.notes.isNullOrBlank()) item { Text(t.notes, style = MaterialTheme.typography.bodyMedium) }
+                if (thread.isEmpty() && !t.replying) {
+                    item {
+                        Text(
+                            "Write here what you did, what's blocking you or what you need, and Claude will help with the next step.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                 }
+                items(thread) { MessageBubble(it) }
+                if (t.replying) {
+                    item {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CircularProgressIndicator(Modifier.size(16.dp))
+                            Text("Claude is answering…", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                t.replyError?.takeIf { !t.replying }?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
+            }
+            error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 16.dp, end = 4.dp, bottom = 8.dp)) {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { draft = it },
+                placeholder = { Text("Reply or add a note…") },
+                maxLines = 5,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(
+                enabled = t != null && !t.replying && draft.isNotBlank(),
+                onClick = {
+                    val text = draft.trim()
+                    draft = ""
+                    change { api.sendTaskMessage(id, text) }
+                },
+            ) { Icon(Icons.AutoMirrored.Filled.Send, "Send") }
+        }
+    }
+
+    if (editing && t != null) {
+        EditTaskDialog(
+            task = t,
+            onDismiss = { editing = false },
+            onSave = { title, notes ->
+                editing = false
+                change { api.updateTask(id, title = title, notes = notes) }
+            },
+            onDelete = {
+                editing = false
+                scope.launch {
+                    try {
+                        api.deleteTask(id)
+                        onBack()
+                    } catch (e: Exception) {
+                        error = e.message ?: e.toString()
+                    }
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun MessageBubble(message: TaskMessage) {
+    val mine = message.from == "owner"
+    Box(Modifier.fillMaxWidth(), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
+        Surface(
+            color = if (mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
+            shape = CardDefaults.shape,
+            modifier = Modifier.widthIn(max = 320.dp),
+        ) {
+            Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!mine) Icon(Icons.Default.AutoAwesome, null, Modifier.size(18.dp))
+                Text(message.text, style = MaterialTheme.typography.bodyMedium)
             }
         }
     }
