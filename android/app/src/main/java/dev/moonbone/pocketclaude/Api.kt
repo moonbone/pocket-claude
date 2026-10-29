@@ -56,6 +56,33 @@ data class Meeting(
 )
 
 @Serializable
+data class TaskItem(
+    val id: String,
+    val title: String,
+    val notes: String? = null,
+    /** todo, doing or done. */
+    val status: String,
+    val created: String? = null,
+    val done: String? = null,
+    /** Claude's latest idea for the next step, from the hourly review. */
+    val suggestion: String? = null,
+    val suggested: String? = null,
+)
+
+@Serializable
+data class TaskReview(
+    val id: String,
+    val status: String,
+    /** What to tell the owner now; empty when Claude has nothing worth a notification. */
+    val message: String? = null,
+    val error: String? = null,
+)
+
+/** The fields to change; null ones are left as they are. */
+@Serializable
+private data class TaskRequest(val title: String? = null, val notes: String? = null, val status: String? = null)
+
+@Serializable
 private data class CommandRequest(val text: String, val lang: String, val screen: String? = null)
 
 @Serializable
@@ -144,6 +171,38 @@ class Api(context: Context) {
         withContext(Dispatchers.IO) { call(request(url("/meetings/$id")).delete().build()) }
     }
 
+    suspend fun tasks(): List<TaskItem> = json.decodeFromString(get("/tasks"))
+
+    suspend fun addTask(title: String, notes: String): TaskItem =
+        json.decodeFromString(post("/tasks", taskJson.encodeToString(TaskRequest.serializer(), TaskRequest(title, notes))))
+
+    suspend fun updateTask(id: String, title: String? = null, notes: String? = null, status: String? = null): TaskItem {
+        val body = taskJson.encodeToString(TaskRequest.serializer(), TaskRequest(title, notes, status))
+        return json.decodeFromString(withContext(Dispatchers.IO) { call(request(url("/tasks/$id")).patch(body.toRequestBody(JSON_TYPE)).build()) })
+    }
+
+    suspend fun deleteTask(id: String) {
+        withContext(Dispatchers.IO) { call(request(url("/tasks/$id")).delete().build()) }
+    }
+
+    /** Has Claude go over the open tasks; waits for it (a minute or two) like a command. */
+    suspend fun reviewTasks(): TaskReview {
+        var review: TaskReview = json.decodeFromString(post("/tasks/reviews", "{}"))
+        var failures = 0
+        val deadline = System.currentTimeMillis() + 6 * 60_000
+        while (review.status == "running") {
+            if (System.currentTimeMillis() > deadline) throw IOException("Timed out waiting for Claude")
+            delay(3000)
+            try {
+                review = json.decodeFromString(get("/tasks/reviews/${review.id}"))
+                failures = 0
+            } catch (e: IOException) {
+                if (e is ApiException || ++failures >= 5) throw e
+            }
+        }
+        return review
+    }
+
     /** Blocking; called from UploadWorker. The body is the raw m4a, as the server expects. */
     fun uploadMeeting(file: File, title: String, lang: String, recorded: String): Meeting {
         val target = url("/meetings").newBuilder()
@@ -156,6 +215,8 @@ class Api(context: Context) {
 
     companion object {
         val json = Json { ignoreUnknownKeys = true }
+        /** Leaves out null fields, so a PATCH only names what changes. */
+        private val taskJson = Json { explicitNulls = false }
         private val JSON_TYPE = "application/json".toMediaType()
         private val AUDIO_TYPE = "audio/mp4".toMediaType()
         private val WAV_TYPE = "audio/wav".toMediaType()

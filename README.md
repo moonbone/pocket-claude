@@ -6,6 +6,13 @@ Claude Code remote session). The app also records meetings: they're
 transcribed by the local `transcriber` service and summarized into action
 items, each run only when you tap "Do it".
 
+The **Tasks** tab is a to-do list kept on the server (`data/tasks/`). Each task is
+to do, doing or done. About once an hour between 08:00 and 21:00 (phone time),
+the phone has Claude go over the open tasks. Claude writes a next-step
+suggestion on each task, and when there's something worth saying it sends a
+notification. You can turn this off in Settings, or ask for it on demand with
+"Ask Claude for suggestions".
+
 ```
 server/    Node/Express on :8788, all routes under /pc/api, Bearer POCKET_TOKEN
 android/   Kotlin + Compose app, package dev.moonbone.pocketclaude

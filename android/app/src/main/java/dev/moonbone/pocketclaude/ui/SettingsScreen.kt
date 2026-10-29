@@ -18,6 +18,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -25,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -44,6 +46,7 @@ fun SettingsScreen() {
     var token by remember { mutableStateOf(prefs.token) }
     var showToken by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
+    var taskSuggestions by remember { mutableStateOf(prefs.taskSuggestions) }
 
     Column(
         Modifier.padding(16.dp).verticalScroll(rememberScrollState()),
@@ -90,6 +93,12 @@ fun SettingsScreen() {
             }) { Text("Save & test") }
         }
         if (status.isNotEmpty()) Text(status)
+
+        Text("Tasks", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Hourly suggestions from Claude (08:00–21:00)", modifier = Modifier.weight(1f))
+            Switch(checked = taskSuggestions, onCheckedChange = { taskSuggestions = it; prefs.taskSuggestions = it })
+        }
 
         Text("Assistant", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
         Text("Set Pocket Claude as the default digital assistant app to open it with a long press on the power button.")

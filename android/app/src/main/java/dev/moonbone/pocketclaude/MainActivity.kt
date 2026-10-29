@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -38,26 +39,43 @@ import dev.moonbone.pocketclaude.ui.MeetingsScreen
 import dev.moonbone.pocketclaude.ui.PocketTheme
 import dev.moonbone.pocketclaude.ui.SettingsScreen
 import dev.moonbone.pocketclaude.ui.TalkScreen
+import dev.moonbone.pocketclaude.ui.TasksScreen
+import dev.moonbone.pocketclaude.tasks.TaskReviewWorker
 
 class MainActivity : ComponentActivity() {
     private lateinit var conversation: Conversation
     private val openMeeting = mutableStateOf<String?>(null)
+    private val openTab = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         conversation = Conversation(this)
-        if (savedInstanceState == null) openMeeting.value = intent.getStringExtra(EXTRA_MEETING)
-        setContent { PocketTheme { App(conversation, openMeeting.value) { openMeeting.value = null } } }
+        TaskReviewWorker.schedule(this)
+        if (savedInstanceState == null) {
+            openMeeting.value = intent.getStringExtra(EXTRA_MEETING)
+            openTab.value = intent.getStringExtra(EXTRA_TAB)
+        }
+        setContent {
+            PocketTheme {
+                App(conversation, openMeeting.value, openTab.value) {
+                    openMeeting.value = null
+                    openTab.value = null
+                }
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         intent.getStringExtra(EXTRA_MEETING)?.let { openMeeting.value = it }
+        intent.getStringExtra(EXTRA_TAB)?.let { openTab.value = it }
     }
 
     companion object {
         const val EXTRA_MEETING = "meeting"
+        const val EXTRA_TAB = "tab"
+        const val TAB_TASKS = "tasks"
     }
 
     override fun onStop() {
@@ -72,7 +90,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun App(conversation: Conversation, openMeeting: String?, onMeetingOpened: () -> Unit) {
+private fun App(conversation: Conversation, openMeeting: String?, openTab: String?, onOpened: () -> Unit) {
     val context = LocalContext.current
     val askPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
     LaunchedEffect(Unit) {
@@ -83,10 +101,22 @@ private fun App(conversation: Conversation, openMeeting: String?, onMeetingOpene
         if (wanted.isNotEmpty()) askPermissions.launch(wanted.toTypedArray())
     }
 
-    val tabs = listOf("Talk" to Icons.Default.Mic, "History" to Icons.Default.History, "Meetings" to Icons.Default.Groups, "Settings" to Icons.Default.Settings)
+    val tabs = listOf(
+        "Talk" to Icons.Default.Mic,
+        "Tasks" to Icons.Default.Checklist,
+        "History" to Icons.Default.History,
+        "Meetings" to Icons.Default.Groups,
+        "Settings" to Icons.Default.Settings,
+    )
     // First run goes straight to Settings: nothing works without the token.
-    var tab by rememberSaveable { mutableIntStateOf(if (Prefs(context).token.isEmpty()) 3 else 0) }
-    LaunchedEffect(openMeeting) { if (openMeeting != null) tab = 2 }
+    var tab by rememberSaveable { mutableIntStateOf(if (Prefs(context).token.isEmpty()) 4 else 0) }
+    LaunchedEffect(openMeeting) { if (openMeeting != null) tab = 3 }
+    LaunchedEffect(openTab) {
+        if (openTab == MainActivity.TAB_TASKS) {
+            tab = 1
+            onOpened()
+        }
+    }
     Scaffold(
         bottomBar = {
             NavigationBar {
@@ -99,8 +129,9 @@ private fun App(conversation: Conversation, openMeeting: String?, onMeetingOpene
         Box(Modifier.padding(padding).fillMaxSize()) {
             when (tab) {
                 0 -> TalkScreen(conversation)
-                1 -> HistoryScreen()
-                2 -> MeetingsScreen(openMeeting, onMeetingOpened)
+                1 -> TasksScreen()
+                2 -> HistoryScreen()
+                3 -> MeetingsScreen(openMeeting, onOpened)
                 else -> SettingsScreen()
             }
         }

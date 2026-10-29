@@ -7,6 +7,7 @@ const express = require('express');
 const { assist } = require('./assistant');
 const { addScreen, takeScreen } = require('./screens');
 const { Store } = require('./jobs');
+const { tasks, reviews, taskFields, startReview } = require('./tasks');
 const { meetings, createMeeting, resume, publicMeeting, transcribeShort, AUDIO_DIR } = require('./meetings');
 const log = require('./logger');
 
@@ -170,6 +171,40 @@ app.post('/pc/api/meetings/:id/actions/:n', (req, res) => {
   });
   setItem({ state: 'running', commandId: cmd.id });
   res.status(202).json(cmd);
+});
+
+app.get('/pc/api/tasks', (req, res) => {
+  res.json(tasks.list());
+});
+
+app.post('/pc/api/tasks', express.json(), (req, res) => {
+  const fields = taskFields(req.body || {}, { create: true });
+  if (!fields) return res.status(400).json({ error: 'a title is required; status is todo, doing or done' });
+  res.status(201).json(tasks.create(fields));
+});
+
+app.patch('/pc/api/tasks/:id', express.json(), (req, res) => {
+  if (!tasks.get(req.params.id)) return res.status(404).json({ error: 'no such task' });
+  const fields = taskFields(req.body || {});
+  if (!fields) return res.status(400).json({ error: 'title must not be empty; status is todo, doing or done' });
+  res.json(tasks.update(req.params.id, fields));
+});
+
+app.delete('/pc/api/tasks/:id', (req, res) => {
+  if (!tasks.get(req.params.id)) return res.status(404).json({ error: 'no such task' });
+  tasks.remove(req.params.id);
+  res.status(204).end();
+});
+
+// Claude goes over the open tasks; the phone polls /tasks/reviews/:id.
+app.post('/pc/api/tasks/reviews', (req, res) => {
+  res.status(202).json(startReview());
+});
+
+app.get('/pc/api/tasks/reviews/:id', (req, res) => {
+  const review = reviews.get(req.params.id);
+  if (!review) return res.status(404).json({ error: 'no such review' });
+  res.json(review);
 });
 
 resume();

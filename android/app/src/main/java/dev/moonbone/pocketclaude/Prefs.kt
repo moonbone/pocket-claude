@@ -19,6 +19,11 @@ class Prefs(context: Context) {
         get() = prefs.getString("lang", null) ?: "he"
         set(value) = prefs.edit { putString("lang", value) }
 
+    /** Hourly task suggestions from Claude, 08:00–21:00. */
+    var taskSuggestions: Boolean
+        get() = prefs.getBoolean("taskSuggestions", true)
+        set(value) = prefs.edit { putBoolean("taskSuggestions", value) }
+
     /** Read replies aloud. Off for now: replies are shown as text only. */
     var speakReplies: Boolean
         get() = prefs.getBoolean("speakReplies", false)
