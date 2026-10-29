@@ -47,6 +47,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var conversation: Conversation
     private val openMeeting = mutableStateOf<String?>(null)
     private val openTab = mutableStateOf<String?>(null)
+    private val openTask = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -56,12 +57,14 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) {
             openMeeting.value = intent.getStringExtra(EXTRA_MEETING)
             openTab.value = intent.getStringExtra(EXTRA_TAB)
+            openTask.value = intent.getStringExtra(EXTRA_TASK)
         }
         setContent {
             PocketTheme {
-                App(conversation, openMeeting.value, openTab.value) {
+                App(conversation, openMeeting.value, openTab.value, openTask.value) {
                     openMeeting.value = null
                     openTab.value = null
+                    openTask.value = null
                 }
             }
         }
@@ -71,12 +74,14 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         intent.getStringExtra(EXTRA_MEETING)?.let { openMeeting.value = it }
         intent.getStringExtra(EXTRA_TAB)?.let { openTab.value = it }
+        intent.getStringExtra(EXTRA_TASK)?.let { openTask.value = it }
     }
 
     companion object {
         const val EXTRA_MEETING = "meeting"
         const val EXTRA_TAB = "tab"
         const val TAB_TASKS = "tasks"
+        const val EXTRA_TASK = "task"
     }
 
     override fun onStop() {
@@ -91,7 +96,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun App(conversation: Conversation, openMeeting: String?, openTab: String?, onOpened: () -> Unit) {
+private fun App(conversation: Conversation, openMeeting: String?, openTab: String?, openTask: String?, onOpened: () -> Unit) {
     val context = LocalContext.current
     val askPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
     LaunchedEffect(Unit) {
@@ -115,7 +120,8 @@ private fun App(conversation: Conversation, openMeeting: String?, openTab: Strin
     LaunchedEffect(openTab) {
         if (openTab == MainActivity.TAB_TASKS) {
             tab = 1
-            onOpened()
+            // A task to open is taken (and cleared) by TasksScreen.
+            if (openTask == null) onOpened()
         }
     }
     Scaffold(
@@ -131,7 +137,7 @@ private fun App(conversation: Conversation, openMeeting: String?, openTab: Strin
         Box(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()) {
             when (tab) {
                 0 -> TalkScreen(conversation)
-                1 -> TasksScreen()
+                1 -> TasksScreen(openTask, onOpened)
                 2 -> HistoryScreen()
                 3 -> MeetingsScreen(openMeeting, onOpened)
                 else -> SettingsScreen()

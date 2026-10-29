@@ -71,6 +71,19 @@
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
+        <!-- Home screen widget with the open tasks. -->
+        <receiver
+            android:name=".tasks.TasksWidgetReceiver"
+            android:exported="true"
+            android:label="Tasks">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/tasks_widget_info" />
+        </receiver>
+
         <!-- The watch app asks here for the server URL and token, and starts and stops meeting recordings. -->
         <service
             android:name=".WearSyncService"

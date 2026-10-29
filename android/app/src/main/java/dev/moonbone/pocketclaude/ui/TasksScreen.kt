@@ -53,14 +53,21 @@ import androidx.compose.ui.unit.dp
 import dev.moonbone.pocketclaude.Api
 import dev.moonbone.pocketclaude.TaskItem
 import dev.moonbone.pocketclaude.TaskMessage
+import dev.moonbone.pocketclaude.tasks.TasksWidget
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val STATUSES = listOf("todo" to "To do", "doing" to "Doing", "done" to "Done")
 
 @Composable
-fun TasksScreen() {
+fun TasksScreen(open: String? = null, onOpened: () -> Unit = {}) {
     var openId by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(open) {
+        if (open != null) {
+            openId = open
+            onOpened()
+        }
+    }
     val id = openId
     if (id == null) TaskList(onOpen = { openId = it }) else TaskDetail(id, onBack = { openId = null })
 }
@@ -81,6 +88,7 @@ private fun TaskList(onOpen: (String) -> Unit) {
         try {
             tasks = api.tasks()
             error = null
+            TasksWidget.publish(context, tasks)
         } catch (e: Exception) {
             error = e.message ?: e.toString()
         }
@@ -249,6 +257,7 @@ private fun TaskDetail(id: String, onBack: () -> Unit) {
             try {
                 block()?.let { task = it }
                 error = null
+                TasksWidget.refresh(context)
             } catch (e: Exception) {
                 error = e.message ?: e.toString()
             }

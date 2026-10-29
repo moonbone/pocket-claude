@@ -32,9 +32,12 @@ import java.util.concurrent.TimeUnit
  */
 class TaskReviewWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
+        // The widget is refreshed every hour, day and night; the review only by day.
+        TasksWidget.refresh(applicationContext)
         if (!Prefs(applicationContext).taskSuggestions || !awake()) return Result.success()
         return try {
             val review = Api(applicationContext).reviewTasks()
+            TasksWidget.refresh(applicationContext)
             // A review started at 20:59 can finish after 21:00.
             if (review.status == "done" && !review.message.isNullOrBlank() && awake()) notify(review.message)
             Result.success()
