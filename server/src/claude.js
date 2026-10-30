@@ -39,6 +39,9 @@ function dateContext() {
   return [
     `Right now it is ${weekday}, ${date}, ${time} local time (${TIMEZONE}).`,
     `Resolve every relative date ("tomorrow", "Thursday", "next week") against that, and treat all times as ${TIMEZONE}.`,
+    'Personal context comes from PC_OWNER_CONTEXT.',
+    '',
+    '',
   ].join(' ');
 }
 
