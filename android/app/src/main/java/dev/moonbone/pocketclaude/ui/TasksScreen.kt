@@ -48,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import dev.moonbone.pocketclaude.Api
@@ -378,8 +379,33 @@ private fun MessageBubble(message: TaskMessage) {
         ) {
             Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!mine) Icon(Icons.Default.AutoAwesome, null, Modifier.size(18.dp))
-                Text(message.text, style = MaterialTheme.typography.bodyMedium)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(message.text, style = MaterialTheme.typography.bodyMedium)
+                    LinkButtons(message.text)
+                }
             }
+        }
+    }
+}
+
+// Trailing punctuation is usually the sentence's, not the link's.
+private val LINK = Regex("""https?://[^\s<>"]+""")
+
+/** A button for every link in the text, so it opens in the browser or its app. */
+@Composable
+private fun LinkButtons(text: String) {
+    val uriHandler = LocalUriHandler.current
+    val links = LINK.findAll(text).map { it.value.trimEnd('.', ',', ')', ']', '\'', '»', ':', ';', '!', '?') }.distinct().toList()
+    for (link in links) {
+        val host = android.net.Uri.parse(link).host?.removePrefix("www.") ?: link
+        OutlinedButton(onClick = { runCatching { uriHandler.openUri(link) } }) {
+            Text(
+                when (host) {
+                    "docs.google.com" -> "Open in Google Docs"
+                    "drive.google.com" -> "Open in Google Drive"
+                    else -> "Open $host"
+                },
+            )
         }
     }
 }
