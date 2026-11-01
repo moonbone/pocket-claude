@@ -2,6 +2,7 @@ package dev.moonbone.pocketclaude.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -316,7 +317,7 @@ private fun TaskDetail(id: String, onBack: () -> Unit) {
         ) {
             if (t != null) {
                 item { StatusChips(t) { s -> change { api.updateTask(id, status = s) } } }
-                if (!t.notes.isNullOrBlank()) item { Text(t.notes, style = MaterialTheme.typography.bodyMedium) }
+                if (!t.notes.isNullOrBlank()) item { SelectionContainer { Text(t.notes, style = MaterialTheme.typography.bodyMedium) } }
                 if (thread.isEmpty() && !t.replying) {
                     item {
                         Text(
@@ -392,7 +393,8 @@ private fun MessageBubble(message: TaskMessage) {
             Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!mine) Icon(Icons.Default.AutoAwesome, null, Modifier.size(18.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(message.text, style = MaterialTheme.typography.bodyMedium)
+                    // Long press selects, so a reply or part of it can be copied.
+                    SelectionContainer { Text(message.text, style = MaterialTheme.typography.bodyMedium) }
                     LinkButtons(message.text)
                 }
             }
