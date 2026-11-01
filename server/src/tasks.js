@@ -17,6 +17,22 @@ const log = require('./logger');
 const STATUSES = ['todo', 'doing', 'done'];
 const KEEP_REVIEWS = 50;
 const KEEP_MESSAGES = 100;
+
+// A reply answers the owner's own message, so it may work in their Google Docs
+// and Drive: find, read, create and edit files. Not share, copy or trash them,
+// since web search results reach the same run. The hourly review gets none.
+const DOCS = 'mcp__claude_ai_Google_Docs__';
+const DRIVE = 'mcp__claude_ai_Google_Drive__';
+const REPLY_TOOLS = [
+  `${DOCS}read_doc`,
+  `${DOCS}update_doc`,
+  `${DRIVE}create_file`,
+  `${DRIVE}update_file`,
+  `${DRIVE}search_files`,
+  `${DRIVE}list_recent_files`,
+  `${DRIVE}get_file_metadata`,
+  `${DRIVE}read_file_content`,
+];
 const PROMPT_MESSAGES = 30;
 
 const tasks = new Store('tasks');
@@ -177,6 +193,9 @@ function replyPrompt(task) {
     'Help them move the task forward: answer what they asked, take in what they told you',
     '(progress, blockers, decisions), and say what the next concrete step is. You may use',
     'WebSearch when current information would make the answer clearly better.',
+    "You also have the owner's Google Docs and Google Drive: when they ask, find, read,",
+    'create or edit documents there, and put the link to any document you create or',
+    'change in the reply.',
     '',
     'Reply with ONLY a JSON object, no code fence, in this shape:',
     '{"reply": "...", "suggestion": "..."}',
@@ -213,7 +232,9 @@ async function runReply(id) {
     const raw = await runClaude({
       prompt: replyPrompt(tasks.get(id)),
       tools: ['WebSearch'],
-      allowedTools: ['WebSearch'],
+      allowedTools: ['WebSearch', ...REPLY_TOOLS],
+      // The connectors only load with the config copy (see runClaude).
+      calendar: true,
       timeout: 300000,
     });
     const { reply, suggestion } = parseReply(raw);
