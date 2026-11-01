@@ -41,6 +41,7 @@ import dev.moonbone.pocketclaude.ui.PocketTheme
 import dev.moonbone.pocketclaude.ui.SettingsScreen
 import dev.moonbone.pocketclaude.ui.TalkScreen
 import dev.moonbone.pocketclaude.ui.TasksScreen
+import dev.moonbone.pocketclaude.tasks.InboxScanWorker
 import dev.moonbone.pocketclaude.tasks.TaskReviewWorker
 
 class MainActivity : ComponentActivity() {
@@ -54,6 +55,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         conversation = Conversation(this)
         TaskReviewWorker.schedule(this)
+        InboxScanWorker.schedule(this)
         if (savedInstanceState == null) {
             openMeeting.value = intent.getStringExtra(EXTRA_MEETING)
             openTab.value = intent.getStringExtra(EXTRA_TAB)

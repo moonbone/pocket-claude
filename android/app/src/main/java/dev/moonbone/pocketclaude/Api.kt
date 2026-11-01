@@ -94,6 +94,28 @@ data class TaskReview(
     val error: String? = null,
 )
 
+@Serializable
+data class InboxScan(
+    val id: String,
+    val status: String,
+    /** Proposals this scan added. */
+    val found: Int = 0,
+    /** Proposals waiting for the owner's choice, this scan's and earlier ones. */
+    val pending: Int = 0,
+    val error: String? = null,
+)
+
+/** A task Claude proposes from an email; the owner adds or dismisses it. */
+@Serializable
+data class InboxProposal(
+    val id: String,
+    val title: String,
+    val notes: String? = null,
+    val from: String? = null,
+    val subject: String? = null,
+    val due: String? = null,
+)
+
 /** The fields to change; null ones are left as they are. */
 @Serializable
 private data class TaskRequest(val title: String? = null, val notes: String? = null, val status: String? = null)
@@ -223,6 +245,34 @@ class Api(context: Context) {
             }
         }
         return review
+    }
+
+    /**
+     * Has Claude go over the Gmail inbox and propose tasks; waits for it. Without [force], a scan
+     * the server already made for this 08:00 or 18:00 slot comes back right away.
+     */
+    suspend fun scanInbox(force: Boolean = false): InboxScan {
+        var scan: InboxScan = json.decodeFromString(post(if (force) "/inbox/scans?force=1" else "/inbox/scans", "{}"))
+        var failures = 0
+        val deadline = System.currentTimeMillis() + 10 * 60_000
+        while (scan.status == "running") {
+            if (System.currentTimeMillis() > deadline) throw IOException("Timed out waiting for Claude")
+            delay(5000)
+            try {
+                scan = json.decodeFromString(get("/inbox/scans/${scan.id}"))
+                failures = 0
+            } catch (e: IOException) {
+                if (e is ApiException || ++failures >= 5) throw e
+            }
+        }
+        return scan
+    }
+
+    suspend fun inboxProposals(): List<InboxProposal> = json.decodeFromString(get("/inbox/proposals"))
+
+    /** [add] puts the proposal on the task list; otherwise it's dismissed. */
+    suspend fun decideProposal(id: String, add: Boolean) {
+        post("/inbox/proposals/$id/${if (add) "add" else "dismiss"}", "{}")
     }
 
     /** Blocking; called from UploadWorker. The body is the raw m4a, as the server expects. */

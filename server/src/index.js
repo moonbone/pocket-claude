@@ -8,6 +8,7 @@ const { assist } = require('./assistant');
 const { addScreen, takeScreen } = require('./screens');
 const { Store } = require('./jobs');
 const { tasks, reviews, taskFields, startReview, postMessage } = require('./tasks');
+const inbox = require('./inbox');
 const { meetings, createMeeting, resume, publicMeeting, transcribeShort, AUDIO_DIR } = require('./meetings');
 const log = require('./logger');
 
@@ -223,5 +224,32 @@ app.get('/pc/api/tasks/reviews/:id', (req, res) => {
   res.json(review);
 });
 
+// Claude goes over the Gmail inbox and proposes tasks; the phone polls
+// /inbox/scans/:id. Without ?force, the scan already made for this 08:00 or
+// 18:00 slot is returned instead of a new one.
+app.post('/pc/api/inbox/scans', (req, res) => {
+  res.status(202).json(inbox.startScan({ force: req.query.force === '1' }));
+});
+
+app.get('/pc/api/inbox/scans/:id', (req, res) => {
+  const scan = inbox.scans.get(req.params.id);
+  if (!scan) return res.status(404).json({ error: 'no such scan' });
+  res.json(scan);
+});
+
+app.get('/pc/api/inbox/proposals', (req, res) => {
+  res.json(inbox.pending());
+});
+
+// The owner's choice on a proposal: add it to the tasks, or dismiss it.
+app.post('/pc/api/inbox/proposals/:id/:choice', (req, res) => {
+  const state = { add: 'added', dismiss: 'dismissed' }[req.params.choice];
+  if (!state) return res.status(404).json({ error: 'the choice is add or dismiss' });
+  const result = inbox.decide(req.params.id, state);
+  if (!result) return res.status(404).json({ error: 'no such open proposal' });
+  res.json(result);
+});
+
 resume();
+inbox.scheduleScans();
 app.listen(PORT, HOST, () => log.info(`pocket-claude listening on ${HOST}:${PORT}`));

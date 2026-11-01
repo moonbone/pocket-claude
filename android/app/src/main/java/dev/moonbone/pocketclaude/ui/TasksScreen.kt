@@ -24,6 +24,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Mail
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -70,7 +71,11 @@ fun TasksScreen(open: String? = null, onOpened: () -> Unit = {}) {
         }
     }
     val id = openId
-    if (id == null) TaskList(onOpen = { openId = it }) else TaskDetail(id, onBack = { openId = null })
+    when (id) {
+        null -> TaskList(onOpen = { openId = it })
+        INBOX -> InboxScreen(onBack = { openId = null })
+        else -> TaskDetail(id, onBack = { openId = null })
+    }
 }
 
 @Composable
@@ -84,10 +89,12 @@ private fun TaskList(onOpen: (String) -> Unit) {
     var showDone by rememberSaveable { mutableStateOf(false) }
     var reviewing by remember { mutableStateOf(false) }
     var reviewMessage by remember { mutableStateOf<String?>(null) }
+    var fromInbox by remember { mutableStateOf(0) }
 
     suspend fun refresh() {
         try {
             tasks = api.tasks()
+            fromInbox = api.inboxProposals().size
             error = null
             TasksWidget.publish(context, tasks)
         } catch (e: Exception) {
@@ -162,6 +169,11 @@ private fun TaskList(onOpen: (String) -> Unit) {
                     Text(if (reviewing) "Claude is going over your tasks…" else "Ask Claude for suggestions")
                 }
                 reviewMessage?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                OutlinedButton(onClick = { onOpen(INBOX) }) {
+                    Icon(Icons.Default.Mail, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (fromInbox > 0) "Tasks from your inbox ($fromInbox)" else "Tasks from your inbox")
+                }
             }
         }
         error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }

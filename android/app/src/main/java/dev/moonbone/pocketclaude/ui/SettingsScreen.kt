@@ -47,6 +47,7 @@ fun SettingsScreen() {
     var showToken by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     var taskSuggestions by remember { mutableStateOf(prefs.taskSuggestions) }
+    var inboxScan by remember { mutableStateOf(prefs.inboxScan) }
 
     Column(
         Modifier.padding(16.dp).verticalScroll(rememberScrollState()),
@@ -98,6 +99,10 @@ fun SettingsScreen() {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Hourly suggestions from Claude (08:00–21:00)", modifier = Modifier.weight(1f))
             Switch(checked = taskSuggestions, onCheckedChange = { taskSuggestions = it; prefs.taskSuggestions = it })
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Tasks from my Gmail inbox (08:00 and 18:00)", modifier = Modifier.weight(1f))
+            Switch(checked = inboxScan, onCheckedChange = { inboxScan = it; prefs.inboxScan = it })
         }
 
         Text("Assistant", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))

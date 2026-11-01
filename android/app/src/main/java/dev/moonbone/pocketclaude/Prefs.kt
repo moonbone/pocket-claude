@@ -24,6 +24,16 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean("taskSuggestions", true)
         set(value) = prefs.edit { putBoolean("taskSuggestions", value) }
 
+    /** Tasks proposed from the Gmail inbox, with a notification at 08:00 and 18:00. */
+    var inboxScan: Boolean
+        get() = prefs.getBoolean("inboxScan", true)
+        set(value) = prefs.edit { putBoolean("inboxScan", value) }
+
+    /** The last inbox scan the phone saw, so each one notifies once. */
+    var lastInboxScan: String
+        get() = prefs.getString("lastInboxScan", null).orEmpty()
+        set(value) = prefs.edit { putString("lastInboxScan", value) }
+
     /** Read replies aloud. Off for now: replies are shown as text only. */
     var speakReplies: Boolean
         get() = prefs.getBoolean("speakReplies", false)
