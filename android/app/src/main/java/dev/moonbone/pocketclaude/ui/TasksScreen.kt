@@ -51,6 +51,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import dev.moonbone.pocketclaude.Api
@@ -317,7 +322,7 @@ private fun TaskDetail(id: String, onBack: () -> Unit) {
         ) {
             if (t != null) {
                 item { StatusChips(t) { s -> change { api.updateTask(id, status = s) } } }
-                if (!t.notes.isNullOrBlank()) item { SelectionContainer { Text(t.notes, style = MaterialTheme.typography.bodyMedium) } }
+                if (!t.notes.isNullOrBlank()) item { SelectionContainer { Text(linkified(t.notes), style = MaterialTheme.typography.bodyMedium) } }
                 if (thread.isEmpty() && !t.replying) {
                     item {
                         Text(
@@ -394,8 +399,7 @@ private fun MessageBubble(message: TaskMessage) {
                 if (!mine) Icon(Icons.Default.AutoAwesome, null, Modifier.size(18.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     // Long press selects, so a reply or part of it can be copied.
-                    SelectionContainer { Text(message.text, style = MaterialTheme.typography.bodyMedium) }
-                    LinkButtons(message.text)
+                    SelectionContainer { Text(linkified(message.text), style = MaterialTheme.typography.bodyMedium) }
                 }
             }
         }
@@ -409,25 +413,21 @@ private val LINK = Regex(
     RegexOption.IGNORE_CASE,
 )
 
-/** A button for every link in the text, so it opens in the browser or its app. */
+/** The text with every link in it underlined and tappable: it opens in the browser or its app. */
 @Composable
-private fun LinkButtons(text: String) {
+private fun linkified(text: String): AnnotatedString {
     val uriHandler = LocalUriHandler.current
-    val links = LINK.findAll(text)
-        // Trailing punctuation is usually the sentence's, not the link's.
-        .map { it.value.trimEnd('.', ',', ')', ']', '\'', '»', ':', ';', '!', '?') }
-        .map { if (it.startsWith("http", ignoreCase = true)) it else "https://$it" }
-        .distinct()
-        .toList()
-    for (link in links) {
-        val host = android.net.Uri.parse(link).host?.removePrefix("www.") ?: link
-        OutlinedButton(onClick = { runCatching { uriHandler.openUri(link) } }) {
-            Text(
-                when (host) {
-                    "docs.google.com" -> "Open in Google Docs"
-                    "drive.google.com" -> "Open in Google Drive"
-                    else -> "Open $host"
-                },
+    val style = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline))
+    return buildAnnotatedString {
+        append(text)
+        for (match in LINK.findAll(text)) {
+            // Trailing punctuation is usually the sentence's, not the link's.
+            val link = match.value.trimEnd('.', ',', ')', ']', '\'', '»', ':', ';', '!', '?')
+            val url = if (link.startsWith("http", ignoreCase = true)) link else "https://$link"
+            addLink(
+                LinkAnnotation.Url(url, style) { runCatching { uriHandler.openUri(url) } },
+                match.range.first,
+                match.range.first + link.length,
             )
         }
     }
