@@ -107,6 +107,7 @@ function reviewPrompt(open, lastMessage) {
     '- message: one to three short sentences for the notification, or "" to stay quiet.',
     '- suggestions: one per task id above.',
     "Write in the tasks' language (Hebrew unless they're in English).",
+    'Write every link in full, starting with https://, so the app can open it.',
     '',
     '--- TASKS ---',
     ...lines,
@@ -189,6 +190,7 @@ function replyPrompt(task) {
     '- suggestion: one or two sentences, the next step on this task as things stand now.',
     '  It is shown on the task in the list.',
     "Write in the owner's language (Hebrew unless they write in English).",
+    'Write every link in full, starting with https://, so the app can open it.',
     '',
     '--- TASK ---',
     JSON.stringify({

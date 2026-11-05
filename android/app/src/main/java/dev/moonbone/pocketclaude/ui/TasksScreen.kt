@@ -402,14 +402,23 @@ private fun MessageBubble(message: TaskMessage) {
     }
 }
 
-// Trailing punctuation is usually the sentence's, not the link's.
-private val LINK = Regex("""https?://[^\s<>"]+""")
+// A full URL, or an address Claude wrote without the scheme ("clubmed.co.il/l/ski",
+// "gov.il"): a domain ending in a common TLD, not part of an email address.
+private val LINK = Regex(
+    """(?:https?://|www\.)[^\s<>"]+|(?<![@\w.])[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*\.(?:com|net|org|io|il|new|app|dev|ai)(?![\w-])(?![\w.-]*@)(?:/[^\s<>"]*)?""",
+    RegexOption.IGNORE_CASE,
+)
 
 /** A button for every link in the text, so it opens in the browser or its app. */
 @Composable
 private fun LinkButtons(text: String) {
     val uriHandler = LocalUriHandler.current
-    val links = LINK.findAll(text).map { it.value.trimEnd('.', ',', ')', ']', '\'', '»', ':', ';', '!', '?') }.distinct().toList()
+    val links = LINK.findAll(text)
+        // Trailing punctuation is usually the sentence's, not the link's.
+        .map { it.value.trimEnd('.', ',', ')', ']', '\'', '»', ':', ';', '!', '?') }
+        .map { if (it.startsWith("http", ignoreCase = true)) it else "https://$it" }
+        .distinct()
+        .toList()
     for (link in links) {
         val host = android.net.Uri.parse(link).host?.removePrefix("www.") ?: link
         OutlinedButton(onClick = { runCatching { uriHandler.openUri(link) } }) {
