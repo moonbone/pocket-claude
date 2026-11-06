@@ -43,7 +43,7 @@ import java.util.Locale
 private fun dayPassText(prefs: Prefs): String {
     val expires = prefs.jwtExpires
     if (prefs.jwt.isEmpty() || expires <= System.currentTimeMillis() / 1000) {
-        return "Day pass: none yet. The app gets one next time it's on home Wi-Fi, and uses the token meanwhile."
+        return "Day pass: none. The app works only with a day pass, and gets one on home Wi-Fi."
     }
     return "Day pass: valid until ${SimpleDateFormat("EEE HH:mm", Locale.getDefault()).format(Date(expires * 1000))}"
 }
@@ -79,7 +79,7 @@ fun SettingsScreen() {
             value = token,
             onValueChange = { token = it },
             label = { Text("Token") },
-            supportingText = { Text("POCKET_TOKEN from server/.env on the laptop") },
+            supportingText = { Text("POCKET_TOKEN from server/.env on the laptop. Only sent to the home network URL, to get a day pass.") },
             singleLine = true,
             visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
             trailingIcon = {

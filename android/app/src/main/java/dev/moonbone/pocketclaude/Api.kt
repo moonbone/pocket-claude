@@ -168,19 +168,21 @@ class Api(context: Context) {
     private fun request(url: HttpUrl) = Request.Builder().url(url)
 
     /**
-     * Sends with the day-long JWT while there is one, else with the token. A JWT the server
-     * turns down (expired early, or its key rotated) is dropped and the request goes again
-     * with the token. Blocking: always called on an IO thread.
+     * Every request goes with the day-long JWT, never with the token: the token is only ever
+     * sent to the home LAN address, to mint a JWT ([refreshJwt]). With no valid JWT the
+     * request fails. A JWT the server turns down (its key rotated) is dropped, and the request
+     * goes again only if a new one can be minted. Blocking: always called on an IO thread.
      */
     private fun call(req: Request): String {
         refreshJwt()
-        val jwt = validJwt()
+        val jwt = validJwt() ?: throw ApiException(401, NO_JWT)
         return try {
-            send(req, jwt ?: prefs.token)
+            send(req, jwt)
         } catch (e: ApiException) {
-            if (e.code != 401 || jwt == null) throw e
+            if (e.code != 401) throw e
             prefs.jwt = ""
-            send(req, prefs.token)
+            refreshJwt()
+            send(req, validJwt() ?: throw ApiException(401, NO_JWT))
         }
     }
 
@@ -188,14 +190,16 @@ class Api(context: Context) {
 
     /**
      * Mints a new JWT on the home LAN when there's none or the current one is [RENEW_SECONDS]
-     * old. Away from home this fails fast, isn't tried again for [RETRY_MS], and the last
-     * minted JWT stays in use until it expires (then the token).
+     * old. Away from home this fails fast and the last minted JWT stays in use until it
+     * expires. A renewal isn't tried again for [RETRY_MS]; with no JWT at all, every request
+     * tries, since it can't go without one.
      */
     private fun refreshJwt() {
         if (prefs.token.isEmpty()) return
         val now = System.currentTimeMillis()
-        if (validJwt() != null && now / 1000 - prefs.jwtMinted < RENEW_SECONDS) return
-        if (now - prefs.jwtLastTry < RETRY_MS) return
+        val current = validJwt()
+        if (current != null && now / 1000 - prefs.jwtMinted < RENEW_SECONDS) return
+        if (current != null && now - prefs.jwtLastTry < RETRY_MS) return
         prefs.jwtLastTry = now
         try {
             val target = "${prefs.homeUrl.trimEnd('/')}/pc/api/auth/token".toHttpUrl()
@@ -390,5 +394,6 @@ class Api(context: Context) {
         /** Renew every 4 hours while on the home LAN; a JWT lasts 24. */
         private const val RENEW_SECONDS = 4 * 3600L
         private const val RETRY_MS = 10 * 60_000L
+        private const val NO_JWT = "No valid day pass. Connect to home Wi-Fi so the app can get one."
     }
 }

@@ -26,10 +26,12 @@ The JWT is signed with `JWT_SECRET`, which never leaves the laptop. Minting
 one (`POST /pc/api/auth/token`) needs `POCKET_TOKEN`, and the request must come
 straight from the home LAN: no CloudFront, no proxy headers, and not from the
 router's address. So a leaked token is no use for minting without access to
-the network too. On home Wi-Fi the app mints a new JWT every 4 hours. Away
-from home it keeps using the last one until it expires, then falls back to
-the token. The token alone
-still works everywhere; it hasn't been deprecated yet. See `server/src/auth.js`.
+the network too. The app works only with JWTs. It sends the token only to
+the home network URL, to mint one, and mints a new one every 4 hours on home
+Wi-Fi. Away from home it keeps using the last one, and once that expires the
+app stops working until it's back on home Wi-Fi. The server still accepts the
+token on every route (legacy, not deprecated yet; the watch uses it). See
+`server/src/auth.js`.
 
 ```
 server/    Node/Express on :8788, all routes under /pc/api, Bearer POCKET_TOKEN or JWT
