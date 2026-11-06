@@ -1,0 +1,180 @@
+package dev.moonbone.pocketclaude.keep
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import dev.moonbone.pocketclaude.Api
+import dev.moonbone.pocketclaude.KeepList
+import dev.moonbone.pocketclaude.ui.PocketTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+
+/**
+ * Share a photo of a handwritten list to Pocket Claude: Claude reads the items, the owner sees
+ * them here and unticks any it got wrong, and only "Add to Keep" sends them on. Adding takes a
+ * few minutes on the computer, so [KeepAddWorker] waits for it and notifies.
+ */
+class KeepShareActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        val uri = sharedImage(intent)
+        if (uri == null) {
+            finish()
+            return
+        }
+        setContent { PocketTheme { Surface(Modifier.fillMaxSize()) { KeepShare(uri) } } }
+    }
+
+    private fun sharedImage(intent: Intent): Uri? {
+        if (intent.action != Intent.ACTION_SEND || intent.type?.startsWith("image/") != true) return null
+        return if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_STREAM)
+    }
+
+    /** A JPEG at most [MAX_SIDE] px on its long side: plenty for handwriting, and small to send. */
+    private fun loadJpeg(uri: Uri): ByteArray {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= MAX_SIDE) sample *= 2
+        val bitmap = contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+        } ?: throw IOException("Couldn't open the photo")
+        return ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
+    }
+
+    @Composable
+    private fun KeepShare(uri: Uri) {
+        val api = remember { Api(this) }
+        val scope = rememberCoroutineScope()
+        var list by remember { mutableStateOf<KeepList?>(null) }
+        var error by remember { mutableStateOf<String?>(null) }
+        var sending by remember { mutableStateOf(false) }
+        val unticked = remember { mutableStateListOf<Int>() }
+
+        LaunchedEffect(uri) {
+            try {
+                var current = api.uploadKeepPhoto(withContext(Dispatchers.IO) { loadJpeg(uri) })
+                val deadline = System.currentTimeMillis() + 4 * 60_000
+                while (current.status == "reading" && System.currentTimeMillis() < deadline) {
+                    delay(2000)
+                    current = api.keepList(current.id)
+                }
+                if (current.status == "ready") list = current else error = current.error ?: "Claude couldn't read the list"
+            } catch (e: Exception) {
+                error = e.message ?: e.toString()
+            }
+        }
+
+        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            val shown = list
+            Text(if (shown != null) "Add to “${shown.note}” in Keep" else "Photo to Keep", style = MaterialTheme.typography.titleLarge)
+            when {
+                error != null -> {
+                    Text(error!!, style = MaterialTheme.typography.bodyMedium)
+                    OutlinedButton(onClick = { finish() }) { Text("Close") }
+                }
+                shown == null -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    CircularProgressIndicator()
+                    Text("Claude is reading the list…")
+                }
+                else -> {
+                    Text("Untick anything Claude read wrong.", style = MaterialTheme.typography.bodyMedium)
+                    LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(vertical = 4.dp)) {
+                        itemsIndexed(shown.items) { i, item ->
+                            val ticked = i !in unticked
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth().clickable { if (ticked) unticked += i else unticked -= i },
+                            ) {
+                                Checkbox(checked = ticked, onCheckedChange = null, modifier = Modifier.padding(12.dp))
+                                Column {
+                                    Text(item, style = MaterialTheme.typography.bodyLarge)
+                                    if (item in shown.unsure) {
+                                        Text("Not sure of the handwriting", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (shown.crossedOut.isNotEmpty()) {
+                        Text("Left out (crossed out): ${shown.crossedOut.joinToString(", ")}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            enabled = !sending && unticked.size < shown.items.size,
+                            onClick = {
+                                sending = true
+                                scope.launch {
+                                    try {
+                                        api.approveKeepList(shown.id, unticked.toList())
+                                        KeepAddWorker.start(this@KeepShareActivity, shown.id)
+                                        Toast.makeText(this@KeepShareActivity, "Adding to Keep. You'll get a notification.", Toast.LENGTH_LONG).show()
+                                        finish()
+                                    } catch (e: Exception) {
+                                        error = e.message ?: e.toString()
+                                        sending = false
+                                    }
+                                }
+                            },
+                        ) { Text("Add to Keep") }
+                        OutlinedButton(
+                            enabled = !sending,
+                            onClick = {
+                                scope.launch {
+                                    runCatching { api.dismissKeepList(shown.id) }
+                                    finish()
+                                }
+                            },
+                        ) { Text("Cancel") }
+                    }
+                }
+            }
+        }
+    }
+
+    companion object {
+        private const val MAX_SIDE = 2048
+    }
+}

@@ -116,6 +116,31 @@ data class InboxProposal(
     val due: String? = null,
 )
 
+/** Items Claude read from a photo of a list, for a Google Keep note. */
+@Serializable
+data class KeepList(
+    val id: String,
+    /** reading, ready (waiting for the owner), adding, done, dismissed or error. */
+    val status: String,
+    val note: String,
+    val items: List<String> = emptyList(),
+    /** Items whose handwriting Claude wasn't sure of. */
+    val unsure: List<String> = emptyList(),
+    val crossedOut: List<String> = emptyList(),
+    val result: KeepResult? = null,
+    val error: String? = null,
+)
+
+@Serializable
+data class KeepResult(
+    val added: List<String> = emptyList(),
+    val skipped: List<String> = emptyList(),
+    val message: String? = null,
+)
+
+@Serializable
+private data class KeepApproval(val skip: List<Int>)
+
 /** The fields to change; null ones are left as they are. */
 @Serializable
 private data class TaskRequest(val title: String? = null, val notes: String? = null, val status: String? = null)
@@ -275,6 +300,20 @@ class Api(context: Context) {
         post("/inbox/proposals/$id/${if (add) "add" else "dismiss"}", "{}")
     }
 
+    /** Sends a photo of a list (JPEG); Claude reads it into items. Poll [keepList] until it's not "reading". */
+    suspend fun uploadKeepPhoto(jpeg: ByteArray): KeepList =
+        json.decodeFromString(withContext(Dispatchers.IO) { call(request(url("/keep/lists")).post(jpeg.toRequestBody(JPEG_TYPE)).build()) })
+
+    suspend fun keepList(id: String): KeepList = json.decodeFromString(get("/keep/lists/$id"))
+
+    /** Adds the read items, except the [skip] indexes, to the Keep note. The items themselves stay the server's. */
+    suspend fun approveKeepList(id: String, skip: List<Int>): KeepList =
+        json.decodeFromString(post("/keep/lists/$id/approve", json.encodeToString(KeepApproval.serializer(), KeepApproval(skip))))
+
+    suspend fun dismissKeepList(id: String) {
+        post("/keep/lists/$id/dismiss", "{}")
+    }
+
     /** Blocking; called from UploadWorker. The body is the raw m4a, as the server expects. */
     fun uploadMeeting(file: File, title: String, lang: String, recorded: String): Meeting {
         val target = url("/meetings").newBuilder()
@@ -292,6 +331,7 @@ class Api(context: Context) {
         private val JSON_TYPE = "application/json".toMediaType()
         private val AUDIO_TYPE = "audio/mp4".toMediaType()
         private val WAV_TYPE = "audio/wav".toMediaType()
+        private val JPEG_TYPE = "image/jpeg".toMediaType()
         private val client = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)

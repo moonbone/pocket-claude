@@ -13,6 +13,14 @@ suggestion on each task, and when there's something worth saying it sends a
 notification. You can turn this off in Settings, or ask for it on demand with
 "Ask Claude for suggestions".
 
+**Share → Add to Keep** takes a photo of a handwritten list. Claude reads the
+items with no tools at all. You untick anything it got wrong, and only after
+you approve does a locked-down `claude -p --chrome` on the laptop add the items
+to the Keep note (default `סופר`, set with `PC_KEEP_NOTES`). That run has only
+the Chrome tools, and `server/keep-guard.js` denies any page but
+keep.google.com. Chrome must be open with the Claude extension connected. See
+`server/src/keep.js`.
+
 ```
 server/    Node/Express on :8788, all routes under /pc/api, Bearer POCKET_TOKEN
 android/   Kotlin + Compose app, package dev.moonbone.pocketclaude

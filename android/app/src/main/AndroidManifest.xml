@@ -35,6 +35,20 @@
             </intent-filter>
         </activity>
 
+        <!-- Share → Pocket Claude: a photo of a handwritten list, added to a Google Keep note. -->
+        <activity
+            android:name=".keep.KeepShareActivity"
+            android:exported="true"
+            android:label="Add to Keep"
+            android:excludeFromRecents="true"
+            android:taskAffinity="">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity>
+
         <!-- Default digital assistant: long-press power opens PocketSession. -->
         <service
             android:name=".assistant.PocketVoiceInteractionService"

@@ -9,6 +9,7 @@ const { addScreen, takeScreen } = require('./screens');
 const { Store } = require('./jobs');
 const { tasks, reviews, taskFields, startReview, postMessage } = require('./tasks');
 const inbox = require('./inbox');
+const keep = require('./keep');
 const { meetings, createMeeting, resume, publicMeeting, transcribeShort, AUDIO_DIR } = require('./meetings');
 const log = require('./logger');
 
@@ -248,6 +249,38 @@ app.post('/pc/api/inbox/proposals/:id/:choice', (req, res) => {
   const result = inbox.decide(req.params.id, state);
   if (!result) return res.status(404).json({ error: 'no such open proposal' });
   res.json(result);
+});
+
+// A photo of a handwritten list, as the raw image body. Claude reads it into
+// items; the phone polls /keep/lists/:id until it's ready, shows the items,
+// and only an approve adds them to the Keep note (see keep.js).
+app.post('/pc/api/keep/lists', express.raw({ type: ['image/*'], limit: '12mb' }), (req, res) => {
+  if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(415).json({ error: 'send the photo as the request body' });
+  const type = (req.get('content-type') || '').split(';')[0].trim();
+  const { list, error, code } = keep.createList({ buffer: req.body, type, note: req.query.note ? String(req.query.note) : null });
+  if (error) return res.status(code).json({ error });
+  res.status(202).json(list);
+});
+
+app.get('/pc/api/keep/notes', (req, res) => res.json(keep.NOTES));
+
+app.get('/pc/api/keep/lists/:id', (req, res) => {
+  const list = keep.lists.get(req.params.id);
+  if (!list) return res.status(404).json({ error: 'no such list' });
+  res.json(list);
+});
+
+// Body: {skip: [indexes of items to leave out]}. Nothing else is read from it.
+app.post('/pc/api/keep/lists/:id/approve', express.json(), (req, res) => {
+  const { list, error, code } = keep.approve(req.params.id, req.body?.skip);
+  if (error) return res.status(code).json({ error });
+  res.status(202).json(list);
+});
+
+app.post('/pc/api/keep/lists/:id/dismiss', (req, res) => {
+  const { list, error, code } = keep.dismiss(req.params.id);
+  if (error) return res.status(code).json({ error });
+  res.json(list);
 });
 
 resume();
