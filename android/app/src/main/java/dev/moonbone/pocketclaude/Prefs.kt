@@ -14,6 +14,26 @@ class Prefs(context: Context) {
         get() = prefs.getString("token", null).orEmpty()
         set(value) = prefs.edit { putString("token", value.trim()) }
 
+    /** The laptop on the home LAN. Day-long JWTs can only be minted there, never through CloudFront. */
+    var homeUrl: String
+        get() = prefs.getString("homeUrl", null) ?: DEFAULT_HOME_URL
+        set(value) = prefs.edit { putString("homeUrl", value.trim().trimEnd('/')) }
+
+    /** The current day-long JWT, sent instead of [token] while it's valid. */
+    var jwt: String
+        get() = prefs.getString("jwt", null).orEmpty()
+        set(value) = prefs.edit { putString("jwt", value) }
+
+    /** When [jwt] expires, in epoch seconds. */
+    var jwtExpires: Long
+        get() = prefs.getLong("jwtExpires", 0)
+        set(value) = prefs.edit { putLong("jwtExpires", value) }
+
+    /** The last try at minting a JWT, in epoch milliseconds, so off the home network it isn't retried on every request. */
+    var jwtLastTry: Long
+        get() = prefs.getLong("jwtLastTry", 0)
+        set(value) = prefs.edit { putLong("jwtLastTry", value) }
+
     /** "he" or "en": the recognizer language, the TTS voice, and what the server is told. */
     var lang: String
         get() = prefs.getString("lang", null) ?: "he"
@@ -39,5 +59,7 @@ class Prefs(context: Context) {
         get() = prefs.getBoolean("speakReplies", false)
         set(value) = prefs.edit { putBoolean("speakReplies", value) }
 }
+
+const val DEFAULT_HOME_URL = "http://192.168.1.x:8788"
 
 fun localeTag(lang: String) = if (lang == "en") "en-US" else "he-IL"

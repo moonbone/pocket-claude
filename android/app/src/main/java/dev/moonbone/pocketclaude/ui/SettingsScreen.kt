@@ -36,6 +36,17 @@ import dev.moonbone.pocketclaude.Api
 import dev.moonbone.pocketclaude.Prefs
 import dev.moonbone.pocketclaude.WearSync
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private fun dayPassText(prefs: Prefs): String {
+    val expires = prefs.jwtExpires
+    if (prefs.jwt.isEmpty() || expires <= System.currentTimeMillis() / 1000) {
+        return "Day pass: none yet. The app gets one next time it's on home Wi-Fi, and uses the token meanwhile."
+    }
+    return "Day pass: valid until ${SimpleDateFormat("EEE HH:mm", Locale.getDefault()).format(Date(expires * 1000))}"
+}
 
 @Composable
 fun SettingsScreen() {
@@ -44,6 +55,8 @@ fun SettingsScreen() {
     val scope = rememberCoroutineScope()
     var url by remember { mutableStateOf(prefs.serverUrl) }
     var token by remember { mutableStateOf(prefs.token) }
+    var homeUrl by remember { mutableStateOf(prefs.homeUrl) }
+    var dayPass by remember { mutableStateOf(dayPassText(prefs)) }
     var showToken by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     var taskSuggestions by remember { mutableStateOf(prefs.taskSuggestions) }
@@ -76,12 +89,25 @@ fun SettingsScreen() {
             },
             modifier = Modifier.fillMaxWidth(),
         )
+        OutlinedTextField(
+            value = homeUrl,
+            onValueChange = { homeUrl = it },
+            label = { Text("Home network URL") },
+            supportingText = { Text("The laptop on home Wi-Fi. A day pass (JWT) can only be gotten here, and is then used anywhere.") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(onClick = {
                 prefs.serverUrl = url
+                prefs.homeUrl = homeUrl
+                if (token.trim() != prefs.token) prefs.jwt = ""
                 prefs.token = token
+                // Try for a day pass right away.
+                prefs.jwtLastTry = 0
                 WearSync.push(context)
                 url = prefs.serverUrl
+                homeUrl = prefs.homeUrl
                 status = "Testing…"
                 scope.launch {
                     status = try {
@@ -90,10 +116,12 @@ fun SettingsScreen() {
                     } catch (e: Exception) {
                         "Saved, but: ${e.message ?: e}"
                     }
+                    dayPass = dayPassText(prefs)
                 }
             }) { Text("Save & test") }
         }
         if (status.isNotEmpty()) Text(status)
+        Text(dayPass, style = MaterialTheme.typography.bodySmall)
 
         Text("Tasks", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {

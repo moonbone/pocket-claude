@@ -21,8 +21,17 @@ the Chrome tools, and `server/keep-guard.js` denies any page but
 keep.google.com. Chrome must be open with the Claude extension connected. See
 `server/src/keep.js`.
 
+**Auth.** Each request carries either `POCKET_TOKEN` or a JWT that lasts a day.
+The JWT is signed with `JWT_SECRET`, which never leaves the laptop. Minting
+one (`POST /pc/api/auth/token`) needs `POCKET_TOKEN`, and the request must come
+straight from the home LAN: no CloudFront, no proxy headers, and not from the
+router's address. So a leaked token is no use for minting without access to
+the network too. The app mints a JWT whenever it's on home Wi-Fi, renews it
+with 6 hours left, and falls back to the token otherwise. The token alone
+still works everywhere; it hasn't been deprecated yet. See `server/src/auth.js`.
+
 ```
-server/    Node/Express on :8788, all routes under /pc/api, Bearer POCKET_TOKEN
+server/    Node/Express on :8788, all routes under /pc/api, Bearer POCKET_TOKEN or JWT
 android/   Kotlin + Compose app, package dev.moonbone.pocketclaude
 ```
 

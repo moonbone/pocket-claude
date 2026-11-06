@@ -141,6 +141,9 @@ data class KeepResult(
 @Serializable
 private data class KeepApproval(val skip: List<Int>)
 
+@Serializable
+private data class MintedJwt(val jwt: String, val expires: Long)
+
 /** The fields to change; null ones are left as they are. */
 @Serializable
 private data class TaskRequest(val title: String? = null, val notes: String? = null, val status: String? = null)
@@ -162,9 +165,50 @@ class Api(context: Context) {
 
     private fun url(path: String): HttpUrl = "${prefs.serverUrl.trimEnd('/')}/pc/api$path".toHttpUrl()
 
-    private fun request(url: HttpUrl) = Request.Builder().url(url).header("Authorization", "Bearer ${prefs.token}")
+    private fun request(url: HttpUrl) = Request.Builder().url(url)
 
-    private fun call(req: Request): String = client.newCall(req).execute().use { res ->
+    /**
+     * Sends with the day-long JWT while there is one, else with the token. A JWT the server
+     * turns down (expired early, or its key rotated) is dropped and the request goes again
+     * with the token. Blocking: always called on an IO thread.
+     */
+    private fun call(req: Request): String {
+        refreshJwt()
+        val jwt = validJwt()
+        return try {
+            send(req, jwt ?: prefs.token)
+        } catch (e: ApiException) {
+            if (e.code != 401 || jwt == null) throw e
+            prefs.jwt = ""
+            send(req, prefs.token)
+        }
+    }
+
+    private fun validJwt(): String? = prefs.jwt.takeIf { it.isNotEmpty() && prefs.jwtExpires > System.currentTimeMillis() / 1000 + 60 }
+
+    /**
+     * Mints a new JWT on the home LAN when there's none or it has under [RENEW_SECONDS] left.
+     * Away from home this fails fast, and isn't tried again for [RETRY_MS]; requests go on
+     * with the JWT or the token meanwhile.
+     */
+    private fun refreshJwt() {
+        if (prefs.token.isEmpty()) return
+        val now = System.currentTimeMillis()
+        if (validJwt() != null && prefs.jwtExpires - now / 1000 > RENEW_SECONDS) return
+        if (now - prefs.jwtLastTry < RETRY_MS) return
+        prefs.jwtLastTry = now
+        try {
+            val target = "${prefs.homeUrl.trimEnd('/')}/pc/api/auth/token".toHttpUrl()
+            val minted = json.decodeFromString<MintedJwt>(send(request(target).post("{}".toRequestBody(JSON_TYPE)).build(), prefs.token, mintClient))
+            prefs.jwt = minted.jwt
+            prefs.jwtExpires = minted.expires
+        } catch (e: Exception) {
+            // Not on the home network, or the laptop is off.
+        }
+    }
+
+    private fun send(req: Request, bearer: String, using: OkHttpClient = client): String =
+        using.newCall(req.newBuilder().header("Authorization", "Bearer $bearer").build()).execute().use { res ->
         val body = res.body?.string().orEmpty()
         if (!res.isSuccessful) {
             val message = runCatching { json.parseToJsonElement(body).jsonObject["error"]?.jsonPrimitive?.content }.getOrNull()
@@ -337,5 +381,13 @@ class Api(context: Context) {
             .readTimeout(60, TimeUnit.SECONDS)
             .writeTimeout(10, TimeUnit.MINUTES)
             .build()
+        /** Short timeouts: away from home the LAN address just doesn't answer. */
+        private val mintClient = client.newBuilder()
+            .connectTimeout(2, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .build()
+        /** Renew when a JWT has under 6 of its 24 hours left, so a day at home keeps one fresh. */
+        private const val RENEW_SECONDS = 6 * 3600L
+        private const val RETRY_MS = 10 * 60_000L
     }
 }

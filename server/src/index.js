@@ -10,6 +10,7 @@ const { Store } = require('./jobs');
 const { tasks, reviews, taskFields, startReview, postMessage } = require('./tasks');
 const inbox = require('./inbox');
 const keep = require('./keep');
+const { createAuth, fromLan } = require('./auth');
 const { meetings, createMeeting, resume, publicMeeting, transcribeShort, AUDIO_DIR } = require('./meetings');
 const log = require('./logger');
 
@@ -23,7 +24,14 @@ if (TOKEN.length < 32) {
   console.error('Set POCKET_TOKEN in .env to a random string of at least 32 characters (openssl rand -hex 32)');
   process.exit(1);
 }
-const TOKEN_HASH = crypto.createHash('sha256').update(TOKEN).digest();
+// Signs the day-long JWTs (see auth.js). Separate from POCKET_TOKEN, so a
+// leaked token can't be used to forge them.
+const JWT_SECRET = process.env.JWT_SECRET || '';
+if (JWT_SECRET.length < 32 || JWT_SECRET === TOKEN) {
+  console.error('Set JWT_SECRET in .env to a random string of at least 32 characters, different from POCKET_TOKEN (openssl rand -hex 32)');
+  process.exit(1);
+}
+const auth = createAuth({ token: TOKEN, jwtSecret: JWT_SECRET });
 
 const commands = new Store('commands');
 for (const cmd of commands.list()) {
@@ -32,18 +40,30 @@ for (const cmd of commands.list()) {
 
 const app = express();
 
-// Hashing both sides gives equal-length buffers for timingSafeEqual.
+// POCKET_TOKEN or a valid JWT.
 app.use('/pc/api', (req, res, next) => {
-  const given = (req.get('authorization') || '').replace(/^Bearer\s+/i, '');
-  const ok = crypto.timingSafeEqual(crypto.createHash('sha256').update(given).digest(), TOKEN_HASH);
-  if (!ok) {
+  req.auth = auth.check(req);
+  if (!req.auth) {
     log.error(`unauthorized ${req.method} ${req.path} from=${req.ip}`);
     return res.status(401).json({ error: 'unauthorized' });
   }
   next();
 });
 
-app.get('/pc/api/health', (req, res) => res.json({ ok: true }));
+app.get('/pc/api/health', (req, res) => res.json({ ok: true, auth: req.auth }));
+
+// A JWT good for a day. Only with POCKET_TOKEN itself (not a JWT, so one can't
+// renew itself), and only from the home LAN, never through CloudFront.
+app.post('/pc/api/auth/token', (req, res) => {
+  if (req.auth !== 'token') return res.status(403).json({ error: 'minting a JWT needs POCKET_TOKEN' });
+  if (!fromLan(req)) {
+    log.error(`JWT mint refused off the LAN from=${req.socket.remoteAddress}`);
+    return res.status(403).json({ error: 'JWTs can only be minted on the home network' });
+  }
+  const { jwt, expires } = auth.mint();
+  log.info(`JWT minted from=${req.socket.remoteAddress}`, `expires=${new Date(expires * 1000).toISOString()}`);
+  res.status(201).json({ jwt, expires });
+});
 
 // `transcribe` (spoken requests) resolves to the text first; until then the
 // command is running with an empty text.
