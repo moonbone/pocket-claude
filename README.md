@@ -26,8 +26,9 @@ The JWT is signed with `JWT_SECRET`, which never leaves the laptop. Minting
 one (`POST /pc/api/auth/token`) needs `POCKET_TOKEN`, and the request must come
 straight from the home LAN: no CloudFront, no proxy headers, and not from the
 router's address. So a leaked token is no use for minting without access to
-the network too. The app mints a JWT whenever it's on home Wi-Fi, renews it
-with 6 hours left, and falls back to the token otherwise. The token alone
+the network too. On home Wi-Fi the app mints a new JWT every 4 hours. Away
+from home it keeps using the last one until it expires, then falls back to
+the token. The token alone
 still works everywhere; it hasn't been deprecated yet. See `server/src/auth.js`.
 
 ```

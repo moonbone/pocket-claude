@@ -187,14 +187,14 @@ class Api(context: Context) {
     private fun validJwt(): String? = prefs.jwt.takeIf { it.isNotEmpty() && prefs.jwtExpires > System.currentTimeMillis() / 1000 + 60 }
 
     /**
-     * Mints a new JWT on the home LAN when there's none or it has under [RENEW_SECONDS] left.
-     * Away from home this fails fast, and isn't tried again for [RETRY_MS]; requests go on
-     * with the JWT or the token meanwhile.
+     * Mints a new JWT on the home LAN when there's none or the current one is [RENEW_SECONDS]
+     * old. Away from home this fails fast, isn't tried again for [RETRY_MS], and the last
+     * minted JWT stays in use until it expires (then the token).
      */
     private fun refreshJwt() {
         if (prefs.token.isEmpty()) return
         val now = System.currentTimeMillis()
-        if (validJwt() != null && prefs.jwtExpires - now / 1000 > RENEW_SECONDS) return
+        if (validJwt() != null && now / 1000 - prefs.jwtMinted < RENEW_SECONDS) return
         if (now - prefs.jwtLastTry < RETRY_MS) return
         prefs.jwtLastTry = now
         try {
@@ -202,8 +202,9 @@ class Api(context: Context) {
             val minted = json.decodeFromString<MintedJwt>(send(request(target).post("{}".toRequestBody(JSON_TYPE)).build(), prefs.token, mintClient))
             prefs.jwt = minted.jwt
             prefs.jwtExpires = minted.expires
+            prefs.jwtMinted = now / 1000
         } catch (e: Exception) {
-            // Not on the home network, or the laptop is off.
+            // Not on the home network, or the laptop is off: keep the last JWT.
         }
     }
 
@@ -386,8 +387,8 @@ class Api(context: Context) {
             .connectTimeout(2, TimeUnit.SECONDS)
             .readTimeout(5, TimeUnit.SECONDS)
             .build()
-        /** Renew when a JWT has under 6 of its 24 hours left, so a day at home keeps one fresh. */
-        private const val RENEW_SECONDS = 6 * 3600L
+        /** Renew every 4 hours while on the home LAN; a JWT lasts 24. */
+        private const val RENEW_SECONDS = 4 * 3600L
         private const val RETRY_MS = 10 * 60_000L
     }
 }

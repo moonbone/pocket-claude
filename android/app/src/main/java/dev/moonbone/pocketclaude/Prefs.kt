@@ -29,6 +29,11 @@ class Prefs(context: Context) {
         get() = prefs.getLong("jwtExpires", 0)
         set(value) = prefs.edit { putLong("jwtExpires", value) }
 
+    /** When [jwt] was minted, in epoch seconds (phone clock). */
+    var jwtMinted: Long
+        get() = prefs.getLong("jwtMinted", 0)
+        set(value) = prefs.edit { putLong("jwtMinted", value) }
+
     /** The last try at minting a JWT, in epoch milliseconds, so off the home network it isn't retried on every request. */
     var jwtLastTry: Long
         get() = prefs.getLong("jwtLastTry", 0)
