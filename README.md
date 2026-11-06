@@ -24,8 +24,9 @@ keep.google.com. Chrome must be open with the Claude extension connected. See
 **Auth.** Each request carries either `POCKET_TOKEN` or a JWT that lasts a day.
 The JWT is signed with `JWT_SECRET`, which never leaves the laptop. Minting
 one (`POST /pc/api/auth/token`) needs `POCKET_TOKEN`, and the request must come
-straight from the home LAN: no CloudFront, no proxy headers, and not from the
-router's address. So a leaked token is no use for minting without access to
+straight from the home LAN or the VPN to it (`PC_MINT_SUBNETS`, by default
+192.168.1/2/3.0/24). It must have no CloudFront or proxy headers and must not
+come from the main router's address. So a leaked token is no use for minting without access to
 the network too. The app works only with JWTs. It sends the token only to
 the home network URL, to mint one, and mints a new one every 4 hours on home
 Wi-Fi. Away from home it keeps using the last one, and once that expires the

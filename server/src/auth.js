@@ -1,6 +1,5 @@
 const crypto = require('crypto');
 const fs = require('fs');
-const os = require('os');
 
 // Two ways in, both checked for every /pc/api route:
 // - the long-lived POCKET_TOKEN (the original flow, still accepted), and
@@ -9,16 +8,21 @@ const os = require('os');
 //   POCKET_TOKEN. So a leaked POCKET_TOKEN alone isn't enough to mint one:
 //   whoever has it must also be on the network.
 //
-// "On the LAN" means the TCP peer itself is in one of this machine's IPv4
-// subnets (or loopback), and the request carries no proxy headers. The
-// default gateway is left out: the router shows up as the peer for hairpin
-// NAT, and some routers also SNAT port-forwarded traffic from outside, so its
-// address says nothing about where a request came from. CloudFront requests
-// come from AWS addresses and carry Via/X-Forwarded-For, so they never count.
+// "On the LAN" means the TCP peer itself is loopback or in one of the
+// subnets in PC_MINT_SUBNETS, and the request carries no proxy headers. The
+// list is fixed on purpose, not taken from this laptop's interfaces, which
+// would trust whatever network it joins. The defaults are the home LAN and
+// the two subnets of the owner's VPN to it. The VPN shows up as its router
+// address (192.168.3.1), and that's accepted. The default gateway is left
+// out: the main router shows up as the peer for hairpin NAT, and some routers
+// also SNAT port-forwarded traffic from outside, so its address says nothing
+// about where a request came from. CloudFront requests come from AWS
+// addresses and carry Via/X-Forwarded-For, so they never count.
 
 const TTL_SECONDS = 24 * 3600;
 const AUDIENCE = 'pocket-claude';
 const PROXY_HEADERS = ['x-forwarded-for', 'forwarded', 'via', 'x-amz-cf-id', 'cloudfront-viewer-address'];
+const MINT_SUBNETS = process.env.PC_MINT_SUBNETS || '192.168.1.0/24,192.168.2.0/24,192.168.3.0/24';
 
 const b64url = (buf) => Buffer.from(buf).toString('base64url');
 const sha256 = (s) => crypto.createHash('sha256').update(s).digest();
@@ -44,7 +48,19 @@ function gateways() {
   }
 }
 
-function isLanPeer(address) {
+// "a.b.c.d/n,…" → [{base, mask}]. A malformed entry stops the server rather than being skipped.
+function parseSubnets(list) {
+  return list.split(',').map((s) => s.trim()).filter(Boolean).map((cidr) => {
+    const [ip, bits] = cidr.split('/');
+    const n = ipv4ToInt(ip);
+    const len = Number(bits);
+    if (n === null || !Number.isInteger(len) || len < 8 || len > 32) throw new Error(`bad subnet in PC_MINT_SUBNETS: ${cidr}`);
+    const mask = len === 32 ? 0xffffffff : (~(0xffffffff >>> len)) >>> 0;
+    return { base: (n & mask) >>> 0, mask };
+  });
+}
+
+function isLanPeer(address, subnets = parseSubnets(MINT_SUBNETS)) {
   if (!address) return false;
   const ip = address.startsWith('::ffff:') ? address.slice(7) : address;
   if (ip === '::1') return true;
@@ -52,14 +68,7 @@ function isLanPeer(address) {
   if (n === null) return false;
   if (ip.startsWith('127.')) return true;
   if (gateways().includes(ip)) return false;
-  for (const addrs of Object.values(os.networkInterfaces())) {
-    for (const a of addrs || []) {
-      if (a.family !== 'IPv4' || a.internal) continue;
-      const mask = ipv4ToInt(a.netmask);
-      if (mask && (n & mask) === (ipv4ToInt(a.address) & mask)) return true;
-    }
-  }
-  return false;
+  return subnets.some(({ base, mask }) => ((n & mask) >>> 0) === base);
 }
 
 function fromLan(req) {
@@ -67,6 +76,7 @@ function fromLan(req) {
 }
 
 function createAuth({ token, jwtSecret }) {
+  parseSubnets(MINT_SUBNETS);
   const tokenHash = sha256(token);
   const key = Buffer.from(jwtSecret);
 
