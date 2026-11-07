@@ -1,0 +1,98 @@
+# pocket-claude: working notes
+
+What the project is and how to set it up: `README.md`. This file is what a new
+session needs to work on it: how it runs here, how to deploy and check a change,
+and what's easy to get wrong.
+
+## How it runs on this laptop
+
+- `pocket-claude.service` (systemd user unit, symlinked from `server/`): the Node
+  server on :8788. After a server change: `systemctl --user restart pocket-claude.service`.
+  Logs: `journalctl --user -u pocket-claude`. A restart interrupts running jobs
+  (reviews, replies, scans are marked as errors), so check the log first.
+- `pocket-stt.service` (from `stt/`): our own speech-to-text on 127.0.0.1:8789, bearer
+  `STT_TOKEN`. Voice commands and meetings go there. Never send pocket audio to
+  `~/git/transcriber` (another project).
+- Data lives in `server/data/<kind>/<id>.json` (gitignored): tasks, reviews,
+  inbox-scans, inbox-proposals, meetings, commands, keep-lists. `Store` in `jobs.js`.
+- Reachable from outside through CloudFront (`/pc/*`, see README → Auth). Calling
+  the API locally: `curl -H "Authorization: Bearer $POCKET_TOKEN" http://127.0.0.1:8788/pc/api/...`
+  with the token from `server/.env`.
+
+## Claude runs (server/src/claude.js)
+
+Every Claude call is `runClaude()`: `claude -p` inside a bwrap sandbox (`sandbox.js`).
+
+- `tools` is the built-in tool set (`[]` = none); `allowedTools` is what may run
+  without asking. In `-p` mode anything not allowed is denied silently, so a
+  missing name shows up as Claude saying it "has no access".
+- The claude.ai connectors (Gmail, Calendar, Docs, Drive, Sheets, Dropbox) load only
+  with `calendar: true` (it mounts a copy of `~/.claude.json` and the OAuth
+  credentials; the name is historical). Without it no connector tool exists.
+- `dateContext()` goes into every prompt: local date and time, and that the owner
+  owner context from PC_OWNER_CONTEXT.
+- To see which connector tools exist, run `runClaude` with `calendar: true` and ask
+  it to list its `mcp__` tools.
+
+Who gets which tools, and why. Untrusted text (web results, mail, files) and
+anything that sends or shares must never meet in one run:
+
+| Run | Tools | Where |
+|---|---|---|
+| Voice command / meeting action | Calendar + WebSearch (+ handoff to the computer for voice) | `assistant.js` |
+| Hourly task review | WebSearch only | `tasks.js` `runReview` |
+| Reply on a task | the list in `task-tools.js`: Gmail read + drafts (no send/reply/forward), Calendar read/create/update, Docs/Drive read/create/edit (no share/trash), Dropbox read only, WebSearch | `tasks.js` `runReply` |
+| Inbox scan (07:55, 17:55) | Gmail read only, nothing else | `inbox.js` `SCAN_TOOLS` |
+| Keep list from a photo | none to read; then Chrome on keep.google.com only | `keep.js` |
+
+The owner reviews `task-tools.js` directly: keep it the single place for the reply
+run's tools, with what's left out and why.
+
+## Features and where they live
+
+- **Tasks** (`tasks.js`, `ui/TasksScreen.kt`): todo/doing/done, an hourly review
+  (phone `TaskReviewWorker`, 08:00–21:00) that writes a suggestion per task and
+  maybe a notification, and a per-task conversation (`postMessage` → `runReply`).
+  Links in messages and notes are tappable (`linkified()`, also bare domains like
+  `gov.il`), and text is selectable for copying.
+- **Tasks from the inbox** (`inbox.js`, `ui/InboxScreen.kt`, `tasks/InboxScanWorker.kt`):
+  the server scans at 07:55 and 17:55 (Asia/Jerusalem) what arrived since the last
+  scan and stores proposals. The phone asks every 15 minutes for the current slot's
+  scan and notifies once per scan; the notification opens the screen where each
+  proposal is added or dismissed. `POST /inbox/scans?force=1` scans now.
+- **Home screen widget** (`tasks/TasksWidget.kt`), **meetings** (`meetings.js`),
+  **Keep list** (`keep.js`), **coffee machine** (`home.js`), **watch app** (`android/wear`).
+
+## Deploying the Android app
+
+- Build the release APK (R8, about 4 MB): `cd android && ./gradlew -q :app:assembleRelease`
+  → `app/build/outputs/apk/release/app-release.apk`. The debug APK is too big to send.
+- The phone is a Pixel 8 Pro on Android 17, on home Wi-Fi at 192.168.1.y. Use the SDK
+  adb: `~/Android/Sdk/platform-tools/adb` (the pacman adb has no mDNS).
+  - `adb mdns services` shows the phone (`adb-PHONE-SERIAL-…`) only while Wireless
+    debugging is on. It usually connects by itself a few seconds later; `adb devices`
+    then lists it by its mDNS name. `adb connect ip:port` often fails even then.
+  - If it won't connect, the owner opens "Pair device with pairing code" and sends
+    the code: `adb pair <ip:pairing-port> <code>` while that dialog is open.
+  - Another device (192.168.1.z, `WATCH-SERIAL`) may be connected too: always pass
+    `-s` with the phone's serial.
+- Install: `adb -s <phone> install -r app-release.apk`. Then check the assistant role:
+  `adb shell cmd role get-role-holders android.app.role.ASSISTANT` must print
+  `dev.moonbone.pocketclaude`. A manifest change can reset it to Google; fix with
+  `adb shell cmd role add-role-holder android.app.role.ASSISTANT dev.moonbone.pocketclaude 0`.
+- To look at a screen: `adb shell am start -f 0x34000000 -n dev.moonbone.pocketclaude/.MainActivity --es tab tasks --es task <id|inbox>`
+  (the flags make the intent reach the running activity), then
+  `adb exec-out screencap -p > shot.png`. Check what's on screen before any tap or
+  swipe: the owner may be using the phone.
+
+## Conventions
+
+- Commit messages: a short title, then why, in plain prose. Push only when the owner
+  asks. Work on `main`; `.claude/worktrees/` belongs to other sessions, leave it alone.
+- No test suite: check server changes with `node -e "require('./src/<module>')"`, a
+  real call through curl or `runClaude`, and the log. Android: build, install, and
+  look at the screen.
+- Hebrew is the default language of everything Claude writes for the owner, unless
+  the input is English.
+- Don't create test content in the owner's accounts (Drive, Gmail, Calendar)
+  without asking; read-only checks are fine.

@@ -3,7 +3,7 @@
 A replacement for Google Assistant. Long-press power, speak, and Claude on the
 laptop carries out the request (calendar, web search, or a handoff to a
 Claude Code remote session). The app also records meetings: they're
-transcribed by the local `transcriber` service and summarized into action
+transcribed by our own speech-to-text service (`stt/`) and summarized into action
 items, each run only when you tap "Do it".
 
 The **Tasks** tab is a to-do list kept on the server (`data/tasks/`). Each task is
@@ -12,6 +12,16 @@ the phone has Claude go over the open tasks. Claude writes a next-step
 suggestion on each task, and when there's something worth saying it sends a
 notification. You can turn this off in Settings, or ask for it on demand with
 "Ask Claude for suggestions".
+
+Tapping a task opens a conversation with Claude about it. Claude answers in the
+background and can read Gmail and Dropbox, write Gmail drafts (never send),
+create calendar reminders, and work in Google Docs and Drive. The exact list of
+allowed tools, with what's left out and why, is `server/src/task-tools.js`.
+
+**Tasks from the inbox.** At 08:00 and 18:00 Claude reads what came into the Gmail
+inbox since the last time (read-only, no other tools) and proposes tasks. A
+notification opens a screen where each one is added to the list or dismissed.
+It's also on the Tasks tab, with a button to check now. See `server/src/inbox.js`.
 
 **Share → Add to Keep** takes a photo of a handwritten list. Claude reads the
 items with no tools at all. You untick anything it got wrong, and only after
@@ -43,7 +53,7 @@ android/   Kotlin + Compose app, package dev.moonbone.pocketclaude
 
 ```sh
 cd server
-cp .env.example .env    # set POCKET_TOKEN (openssl rand -hex 32), TRANSCRIBER_PASSWORD
+cp .env.example .env    # set POCKET_TOKEN and JWT_SECRET (openssl rand -hex 32), STT_TOKEN
 npm install
 npm start
 ```
