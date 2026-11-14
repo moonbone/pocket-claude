@@ -11,6 +11,7 @@ const { tasks, reviews, taskFields, startReview, postMessage } = require('./task
 const inbox = require('./inbox');
 const keep = require('./keep');
 const { createAuth, fromLan } = require('./auth');
+const { proxyTo } = require('./proxy');
 const { meetings, createMeeting, resume, publicMeeting, transcribeShort, AUDIO_DIR } = require('./meetings');
 const log = require('./logger');
 
@@ -32,6 +33,9 @@ if (JWT_SECRET.length < 32 || JWT_SECRET === TOKEN) {
   process.exit(1);
 }
 const auth = createAuth({ token: TOKEN, jwtSecret: JWT_SECRET });
+// The beta server, when one runs (server/src/beta.js on its branch): it listens
+// on loopback only and is reached through this server, under /pc/beta/api.
+const BETA_URL = process.env.PC_BETA_URL || 'http://127.0.0.1:8798';
 
 const commands = new Store('commands');
 for (const cmd of commands.list()) {
@@ -41,14 +45,19 @@ for (const cmd of commands.list()) {
 const app = express();
 
 // POCKET_TOKEN or a valid JWT.
-app.use('/pc/api', (req, res, next) => {
+function authorize(req, res, next) {
   req.auth = auth.check(req);
   if (!req.auth) {
-    log.error(`unauthorized ${req.method} ${req.path} from=${req.ip}`);
+    log.error(`unauthorized ${req.method} ${req.originalUrl.split('?')[0]} from=${req.ip}`);
     return res.status(401).json({ error: 'unauthorized' });
   }
   next();
-});
+}
+app.use('/pc/api', authorize);
+
+// Same address, same auth: the beta shares this server's secrets and checks
+// the bearer again itself. JWTs are still minted only here (see proxy.js).
+app.use('/pc/beta/api', authorize, proxyTo(BETA_URL));
 
 app.get('/pc/api/health', (req, res) => res.json({ ok: true, auth: req.auth }));
 
