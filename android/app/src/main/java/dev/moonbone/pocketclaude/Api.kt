@@ -18,6 +18,12 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import dev.moonbone.pocketclaude.agent.AgentAction
+import dev.moonbone.pocketclaude.agent.AgentMessageResult
+import dev.moonbone.pocketclaude.agent.AgentRun
+import dev.moonbone.pocketclaude.agent.AgentSettings
+import dev.moonbone.pocketclaude.agent.AgentState
+import dev.moonbone.pocketclaude.agent.ApproveEdit
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -163,7 +169,8 @@ class ApiException(val code: Int, message: String) : IOException(message)
 class Api(context: Context) {
     private val prefs = Prefs(context)
 
-    private fun url(path: String): HttpUrl = "${prefs.serverUrl.trimEnd('/')}/pc/api$path".toHttpUrl()
+    /** /pc/api, or /pc/beta/api in the beta build. The JWT is still minted at the stable path ([refreshJwt]). */
+    private fun url(path: String): HttpUrl = "${prefs.serverUrl.trimEnd('/')}${BuildConfig.API_PATH}$path".toHttpUrl()
 
     private fun request(url: HttpUrl) = Request.Builder().url(url)
 
@@ -363,6 +370,49 @@ class Api(context: Context) {
         post("/keep/lists/$id/dismiss", "{}")
     }
 
+    /**
+     * The agent: its feed since [since] (everything recent without it), and what waits for the
+     * owner. A server without the agent answers 404 ([ApiException.code]).
+     */
+    suspend fun agent(since: Long? = null): AgentState =
+        agentJson.decodeFromString(get(if (since != null) "/agent?since=$since" else "/agent"))
+
+    /** Blocking, for the sync worker. */
+    fun agentBlocking(since: Long?): AgentState =
+        agentJson.decodeFromString(call(request(url(if (since != null) "/agent?since=$since" else "/agent")).build()))
+
+    suspend fun setAgentEnabled(enabled: Boolean) {
+        val body = agentJson.encodeToString(AgentSettings.serializer(), AgentSettings(enabled))
+        withContext(Dispatchers.IO) { call(request(url("/agent/settings")).patch(body.toRequestBody(JSON_TYPE)).build()) }
+    }
+
+    /** Starts a cycle (or gets the running one); 409 while the agent is switched off. */
+    suspend fun startAgentRun(): AgentRun = agentJson.decodeFromString(post("/agent/runs", "{}"))
+
+    suspend fun agentRun(id: String): AgentRun = agentJson.decodeFromString(get("/agent/runs/$id"))
+
+    /** The answer comes later, as a `reply` feed item, when the returned run is done. */
+    suspend fun sendAgentMessage(text: String): AgentMessageResult =
+        agentJson.decodeFromString(post("/agent/messages", agentJson.encodeToString(TaskMessageRequest.serializer(), TaskMessageRequest(text))))
+
+    suspend fun agentAction(id: String): AgentAction = agentJson.decodeFromString(get("/agent/actions/$id"))
+
+    /** [edit] only when the owner changed the text; the server then sends that instead of its draft. */
+    suspend fun approveAgentAction(id: String, edit: ApproveEdit?): AgentAction {
+        val body = if (edit == null) "{}" else agentJson.encodeToString(ApproveEdit.serializer(), edit)
+        return agentJson.decodeFromString(post("/agent/actions/$id/approve", body))
+    }
+
+    suspend fun dismissAgentAction(id: String): AgentAction = agentJson.decodeFromString(post("/agent/actions/$id/dismiss", "{}"))
+
+    suspend fun deleteAgentReminder(id: String) {
+        withContext(Dispatchers.IO) { call(request(url("/agent/reminders/$id")).delete().build()) }
+    }
+
+    suspend fun deleteAgentMemory(id: String) {
+        withContext(Dispatchers.IO) { call(request(url("/agent/memory/$id")).delete().build()) }
+    }
+
     /** Blocking; called from UploadWorker. The body is the raw m4a, as the server expects. */
     fun uploadMeeting(file: File, title: String, lang: String, recorded: String): Meeting {
         val target = url("/meetings").newBuilder()
@@ -377,6 +427,11 @@ class Api(context: Context) {
         val json = Json { ignoreUnknownKeys = true }
         /** Leaves out null fields, so a PATCH only names what changes. */
         private val taskJson = Json { explicitNulls = false }
+        /**
+         * The agent's server is new: a null where a value has a default takes the default, and
+         * an edit leaves out the fields the owner didn't touch.
+         */
+        private val agentJson = Json { ignoreUnknownKeys = true; coerceInputValues = true; explicitNulls = false }
         private val JSON_TYPE = "application/json".toMediaType()
         private val AUDIO_TYPE = "audio/mp4".toMediaType()
         private val WAV_TYPE = "audio/wav".toMediaType()

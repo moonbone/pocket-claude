@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The beta build installs next to the stable watch app; a β tells their tiles and complications apart. -->
+<resources>
+    <string name="app_name">Pocket Claude β</string>
+    <string name="tile_label">Ask Claude β</string>
+    <string name="complication_label">Ask Claude β</string>
+    <string name="meeting_complication_label">Record meeting β</string>
+</resources>

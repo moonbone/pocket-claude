@@ -19,6 +19,7 @@ android {
         versionName = "0.1.0"
         // Library strings in other languages are most of resources.arsc.
         resourceConfigurations += listOf("en", "iw")
+        buildConfigField("String", "API_PATH", "\"/pc/api\"")
     }
 
     buildTypes {
@@ -27,6 +28,14 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
             signingConfig = signingConfigs.getByName("debug")
+        }
+        // Pairs with the phone's beta build: same suffix, same key, so the Data Layer joins them.
+        create("beta") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
+            applicationIdSuffix = ".beta"
+            versionNameSuffix = "-beta"
+            buildConfigField("String", "API_PATH", "\"/pc/beta/api\"")
         }
     }
     compileOptions {
@@ -38,6 +47,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

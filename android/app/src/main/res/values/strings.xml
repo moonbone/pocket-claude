@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Pocket Claude</string>
+    <string name="tasks_widget_label">Tasks</string>
+    <string name="keep_share_label">Add to Keep</string>
     <string name="tasks_widget_description">Your open tasks; tick one to mark it done</string>
 </resources>

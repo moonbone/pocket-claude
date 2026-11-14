@@ -415,7 +415,7 @@ private val LINK = Regex(
 
 /** The text with every link in it underlined and tappable: it opens in the browser or its app. */
 @Composable
-private fun linkified(text: String): AnnotatedString {
+internal fun linkified(text: String): AnnotatedString {
     val uriHandler = LocalUriHandler.current
     val style = TextLinkStyles(SpanStyle(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline))
     return buildAnnotatedString {

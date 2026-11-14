@@ -18,6 +18,9 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         buildConfigField("String", "DEFAULT_SERVER_URL", "\"$serverUrl\"")
+        buildConfigField("String", "API_PATH", "\"/pc/api\"")
+        // Background work the stable app already does on the same phone; off by default in the beta.
+        buildConfigField("boolean", "BACKGROUND_DEFAULT", "true")
     }
 
     buildTypes {
@@ -28,6 +31,17 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
             signingConfig = signingConfigs.getByName("debug")
+        }
+        // Installs next to the stable app and talks to the beta server (the agent), which the
+        // stable server passes through at /pc/beta/api. Same key as release, so the beta watch
+        // app (same suffix) still pairs with it over the Data Layer.
+        create("beta") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
+            applicationIdSuffix = ".beta"
+            versionNameSuffix = "-beta"
+            buildConfigField("String", "API_PATH", "\"/pc/beta/api\"")
+            buildConfigField("boolean", "BACKGROUND_DEFAULT", "false")
         }
     }
     compileOptions {

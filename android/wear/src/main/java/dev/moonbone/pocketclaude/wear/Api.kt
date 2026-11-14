@@ -52,7 +52,8 @@ class ApiException(val code: Int, message: String) : IOException(message)
 class Api(context: Context) {
     private val settings = Settings(context)
 
-    private fun url(path: String): HttpUrl = "${settings.serverUrl}/pc/api$path".toHttpUrl()
+    /** /pc/api, or /pc/beta/api in the beta build. */
+    private fun url(path: String): HttpUrl = "${settings.serverUrl}${BuildConfig.API_PATH}$path".toHttpUrl()
 
     private fun request(url: HttpUrl): Request.Builder {
         if (!settings.configured) throw IOException("Not set up yet: open Pocket Claude on the phone")

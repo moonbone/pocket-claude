@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import dev.moonbone.pocketclaude.Api
 import dev.moonbone.pocketclaude.Prefs
 import dev.moonbone.pocketclaude.WearSync
+import dev.moonbone.pocketclaude.agent.ReminderAlarms
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -61,6 +62,7 @@ fun SettingsScreen() {
     var status by remember { mutableStateOf("") }
     var taskSuggestions by remember { mutableStateOf(prefs.taskSuggestions) }
     var inboxScan by remember { mutableStateOf(prefs.inboxScan) }
+    var agentNotifications by remember { mutableStateOf(prefs.agentNotifications) }
 
     Column(
         Modifier.padding(16.dp).verticalScroll(rememberScrollState()),
@@ -134,6 +136,15 @@ fun SettingsScreen() {
         }
 
         Text("Assistant", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Assistant notifications: approvals, reminders, what it flags", modifier = Modifier.weight(1f))
+            Switch(checked = agentNotifications, onCheckedChange = {
+                agentNotifications = it
+                prefs.agentNotifications = it
+                // Off also takes back the reminder alarms already set.
+                if (!it) ReminderAlarms.sync(context, emptyList())
+            })
+        }
         Text("Set Pocket Claude as the default digital assistant app to open it with a long press on the power button.")
         OutlinedButton(onClick = {
             context.startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The beta build installs next to the stable app; a β tells the two apart in the launcher, share sheet and widget picker. -->
+<resources>
+    <string name="app_name">Pocket Claude β</string>
+    <string name="tasks_widget_label">Tasks β</string>
+    <string name="keep_share_label">Add to Keep β</string>
+</resources>

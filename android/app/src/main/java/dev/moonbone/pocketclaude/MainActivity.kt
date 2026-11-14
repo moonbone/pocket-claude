@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Mic
@@ -35,6 +36,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import dev.moonbone.pocketclaude.agent.AgentSyncWorker
+import dev.moonbone.pocketclaude.ui.AgentScreen
 import dev.moonbone.pocketclaude.ui.HistoryScreen
 import dev.moonbone.pocketclaude.ui.MeetingsScreen
 import dev.moonbone.pocketclaude.ui.PocketTheme
@@ -56,6 +59,7 @@ class MainActivity : ComponentActivity() {
         conversation = Conversation(this)
         TaskReviewWorker.schedule(this)
         InboxScanWorker.schedule(this)
+        AgentSyncWorker.schedule(this)
         if (savedInstanceState == null) {
             openMeeting.value = intent.getStringExtra(EXTRA_MEETING)
             openTab.value = intent.getStringExtra(EXTRA_TAB)
@@ -63,7 +67,17 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             PocketTheme {
-                App(conversation, openMeeting.value, openTab.value, openTask.value) {
+                App(
+                    conversation,
+                    openMeeting.value,
+                    openTab.value,
+                    openTask.value,
+                    // A task the assistant mentions opens on the Tasks tab, as a notification would open it.
+                    onOpenTask = {
+                        openTask.value = it
+                        openTab.value = TAB_TASKS
+                    },
+                ) {
                     openMeeting.value = null
                     openTab.value = null
                     openTask.value = null
@@ -83,6 +97,7 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_MEETING = "meeting"
         const val EXTRA_TAB = "tab"
         const val TAB_TASKS = "tasks"
+        const val TAB_AGENT = "agent"
         const val EXTRA_TASK = "task"
     }
 
@@ -98,7 +113,14 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun App(conversation: Conversation, openMeeting: String?, openTab: String?, openTask: String?, onOpened: () -> Unit) {
+private fun App(
+    conversation: Conversation,
+    openMeeting: String?,
+    openTab: String?,
+    openTask: String?,
+    onOpenTask: (String) -> Unit,
+    onOpened: () -> Unit,
+) {
     val context = LocalContext.current
     val askPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {}
     LaunchedEffect(Unit) {
@@ -112,18 +134,25 @@ private fun App(conversation: Conversation, openMeeting: String?, openTab: Strin
     val tabs = listOf(
         "Talk" to Icons.Default.Mic,
         "Tasks" to Icons.Default.Checklist,
+        "Assistant" to Icons.Default.AutoAwesome,
         "History" to Icons.Default.History,
         "Meetings" to Icons.Default.Groups,
         "Settings" to Icons.Default.Settings,
     )
     // First run goes straight to Settings: nothing works without the token.
-    var tab by rememberSaveable { mutableIntStateOf(if (Prefs(context).token.isEmpty()) 4 else 0) }
-    LaunchedEffect(openMeeting) { if (openMeeting != null) tab = 3 }
+    var tab by rememberSaveable { mutableIntStateOf(if (Prefs(context).token.isEmpty()) INDEX_SETTINGS else INDEX_TALK) }
+    LaunchedEffect(openMeeting) { if (openMeeting != null) tab = INDEX_MEETINGS }
     LaunchedEffect(openTab) {
-        if (openTab == MainActivity.TAB_TASKS) {
-            tab = 1
-            // A task to open is taken (and cleared) by TasksScreen.
-            if (openTask == null) onOpened()
+        when (openTab) {
+            MainActivity.TAB_TASKS -> {
+                tab = INDEX_TASKS
+                // A task to open is taken (and cleared) by TasksScreen.
+                if (openTask == null) onOpened()
+            }
+            MainActivity.TAB_AGENT -> {
+                tab = INDEX_AGENT
+                onOpened()
+            }
         }
     }
     Scaffold(
@@ -138,12 +167,21 @@ private fun App(conversation: Conversation, openMeeting: String?, openTab: Strin
         // Consumed, so a screen's imePadding() only adds what the bottom bar doesn't already cover.
         Box(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()) {
             when (tab) {
-                0 -> TalkScreen(conversation)
-                1 -> TasksScreen(openTask, onOpened)
-                2 -> HistoryScreen()
-                3 -> MeetingsScreen(openMeeting, onOpened)
+                INDEX_TALK -> TalkScreen(conversation)
+                INDEX_TASKS -> TasksScreen(openTask, onOpened)
+                INDEX_AGENT -> AgentScreen(onOpenTask)
+                INDEX_HISTORY -> HistoryScreen()
+                INDEX_MEETINGS -> MeetingsScreen(openMeeting, onOpened)
                 else -> SettingsScreen()
             }
         }
     }
 }
+
+// Indexes into the tabs list in App, in order.
+private const val INDEX_TALK = 0
+private const val INDEX_TASKS = 1
+private const val INDEX_AGENT = 2
+private const val INDEX_HISTORY = 3
+private const val INDEX_MEETINGS = 4
+private const val INDEX_SETTINGS = 5

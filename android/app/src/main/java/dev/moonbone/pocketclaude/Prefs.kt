@@ -44,20 +44,43 @@ class Prefs(context: Context) {
         get() = prefs.getString("lang", null) ?: "he"
         set(value) = prefs.edit { putString("lang", value) }
 
-    /** Hourly task suggestions from Claude, 08:00–21:00. */
+    /**
+     * Hourly task suggestions from Claude, 08:00–21:00. Off by default in the beta: the stable
+     * app on the same phone already asks for them, on the same tasks.
+     */
     var taskSuggestions: Boolean
-        get() = prefs.getBoolean("taskSuggestions", true)
+        get() = prefs.getBoolean("taskSuggestions", BuildConfig.BACKGROUND_DEFAULT)
         set(value) = prefs.edit { putBoolean("taskSuggestions", value) }
 
-    /** Tasks proposed from the Gmail inbox, with a notification at 08:00 and 18:00. */
+    /** Tasks proposed from the Gmail inbox, with a notification at 08:00 and 18:00. Off by default in the beta, as above. */
     var inboxScan: Boolean
-        get() = prefs.getBoolean("inboxScan", true)
+        get() = prefs.getBoolean("inboxScan", BuildConfig.BACKGROUND_DEFAULT)
         set(value) = prefs.edit { putBoolean("inboxScan", value) }
 
     /** The last inbox scan the phone saw, so each one notifies once. */
     var lastInboxScan: String
         get() = prefs.getString("lastInboxScan", null).orEmpty()
         set(value) = prefs.edit { putString("lastInboxScan", value) }
+
+    /** Notifications from the agent: approvals waiting, reminders, notes it flagged. */
+    var agentNotifications: Boolean
+        get() = prefs.getBoolean("agentNotifications", true)
+        set(value) = prefs.edit { putBoolean("agentNotifications", value) }
+
+    /** The highest agent feed seq already seen (notified or shown on screen); -1 before the first sync. */
+    var agentSeq: Long
+        get() = prefs.getLong("agentSeq", -1)
+        set(value) = prefs.edit { putLong("agentSeq", value) }
+
+    /** Reminder ids already notified, as "id@epochMillis", so the alarm and the feed item don't both ring. */
+    var agentNotifiedReminders: Set<String>
+        get() = prefs.getStringSet("agentNotifiedReminders", null).orEmpty()
+        set(value) = prefs.edit { putStringSet("agentNotifiedReminders", value) }
+
+    /** Reminder ids with an alarm set, so the alarms of deleted reminders can be cancelled. */
+    var agentAlarms: Set<String>
+        get() = prefs.getStringSet("agentAlarms", null).orEmpty()
+        set(value) = prefs.edit { putStringSet("agentAlarms", value) }
 
     /** Read replies aloud. Off for now: replies are shown as text only. */
     var speakReplies: Boolean
