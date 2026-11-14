@@ -194,7 +194,9 @@ function decide(id, state, by) {
     const link = p.threadId ? `https://mail.google.com/mail/u/0/#all/${p.threadId}` : '';
     const source = [p.from, p.subject && `"${p.subject}"`].filter(Boolean).join(', ');
     const notes = [p.notes, p.due && `Due: ${p.due}`, source && `Email: ${source}`, link].filter(Boolean).join('\n');
-    task = tasks.create(taskFields({ title: p.title, notes, by }, { create: true }));
+    // `source` tells the agent's research (WebSearch) that these notes are a
+    // summary of someone's email, whether or not the scan gave a thread to link.
+    task = tasks.create({ ...taskFields({ title: p.title, notes, by }, { create: true }), source: 'mail' });
   }
   proposals.update(id, { state, ...(task && { task: task.id }) });
   return { proposal: proposals.get(id), task };

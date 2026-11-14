@@ -58,11 +58,13 @@ function taskFields(body, { create = false } = {}) {
   }
   if (create) fields.status ??= 'todo';
   // `by: 'agent'` marks a task the agent made (agent.js). A run that had read
-  // mail wrote it, so it isn't the owner's words until the owner edits it or
-  // writes on it; until then the review, which has WebSearch, leaves it out.
+  // mail wrote its title and notes, so they aren't the owner's words until the
+  // owner rewrites them; until then the review, which has WebSearch, leaves the
+  // task out. Moving it to another status, or writing on it, doesn't mean the
+  // owner checked the text, so the mark stays.
   if (create) {
     if (body.by === 'agent') fields.by = 'agent';
-  } else {
+  } else if (fields.title !== undefined || fields.notes !== undefined) {
     fields.by = null;
   }
   const now = new Date().toISOString();
@@ -249,7 +251,7 @@ async function runReply(id) {
 // The owner writes on a task; Claude answers in the background (the phone
 // polls the task until `replying` is false).
 function postMessage(id, text) {
-  const task = addMessage(id, 'owner', text, { replying: true, replyError: null, by: null });
+  const task = addMessage(id, 'owner', text, { replying: true, replyError: null });
   log.info(`task message id=${id}`, `text=${JSON.stringify(text)}`);
   runReply(id);
   return task;
