@@ -13,6 +13,13 @@ and what's easy to get wrong.
 - `pocket-stt.service` (from `stt/`): our own speech-to-text on 127.0.0.1:8789, bearer
   `STT_TOKEN`. Voice commands and meetings go there. Never send pocket audio to
   `~/git/transcriber` (another project).
+- `pocket-claude-beta.service` (from the `agentic-assistant` worktree,
+  `~/git/pocket-claude-beta/server`): the beta server, `src/beta.js`, on
+  127.0.0.1:8798. The stable server passes `/pc/beta/api/*` to it (`proxy.js`), and
+  it passes everything but `/agent` back to the stable server. It reads the stable
+  `.env` (`PC_ENV_FILE`) and has its own `data/` and `logs/`. Restart it after a
+  change there; the stable server stays on `main` in this checkout and is not
+  restarted for beta work. Locally: `curl -H "Authorization: Bearer $POCKET_TOKEN" http://127.0.0.1:8788/pc/beta/api/agent`.
 - Data lives in `server/data/<kind>/<id>.json` (gitignored): tasks, reviews,
   inbox-scans, inbox-proposals, meetings, commands, keep-lists. `Store` in `jobs.js`.
 - Reachable from outside through CloudFront (`/pc/*`, see README → Auth). Calling
@@ -43,10 +50,16 @@ anything that sends or shares must never meet in one run:
 | Hourly task review | WebSearch only | `tasks.js` `runReview` |
 | Reply on a task | the list in `task-tools.js`: Gmail read + drafts (no send/reply/forward), Calendar read/create/update, Docs/Drive read/create/edit (no share/trash), Dropbox read only, WebSearch | `tasks.js` `runReply` |
 | Inbox scan (07:55, 17:55) | Gmail read only, nothing else | `inbox.js` `SCAN_TOOLS` |
+| Agent: calendar observer | Calendar read only | `agent-tools.js` |
+| Agent: planner | none at all (it reads mail-derived proposals and the calendar digest) | `agent-tools.js` |
+| Agent: research worker | WebSearch only; the server builds the prompt from the task, never from the planner's text | `agent-tools.js` |
+| Agent: draft-reply worker | Gmail read only | `agent-tools.js` |
+| Agent: executor, after the owner approved | exactly one write tool for the approved kind (Gmail send or reply, Calendar create or update) | `agent-tools.js`, `agent-actions.js` |
 | Keep list from a photo | none to read; then Chrome on keep.google.com only | `keep.js` |
 
 The owner reviews `task-tools.js` directly: keep it the single place for the reply
-run's tools, with what's left out and why.
+run's tools, with what's left out and why. The same goes for `agent-tools.js` and
+the agent's runs.
 
 ## Features and where they live
 
@@ -60,6 +73,13 @@ run's tools, with what's left out and why.
   scan and stores proposals. The phone asks every 15 minutes for the current slot's
   scan and notifies once per scan; the notification opens the screen where each
   proposal is added or dismissed. `POST /inbox/scans?force=1` scans now.
+- **The agent** (`agent.js`, `agent-prompts.js`, `agent-actions.js`, `agent-routes.js`,
+  `backend.js`; `ui/AgentScreen.kt`; contract in `docs/agent-design.md`): cycles at
+  `PC_AGENT_SLOTS`, on "Run now" and on a message from the owner. A cycle is
+  observer → planner → workers. Tasks, reminders, notes and research happen without
+  asking; mail and calendar writes become approval cards and run only after
+  `POST /agent/actions/:id/approve`, on the text the owner read. It reaches the task
+  list only through `backend.js` (HTTP to the stable server in the beta).
 - **Home screen widget** (`tasks/TasksWidget.kt`), **meetings** (`meetings.js`),
   **Keep list** (`keep.js`), **coffee machine** (`home.js`), **watch app** (`android/wear`).
 
@@ -80,6 +100,11 @@ run's tools, with what's left out and why.
   `adb shell cmd role get-role-holders android.app.role.ASSISTANT` must print
   `dev.moonbone.pocketclaude`. A manifest change can reset it to Google; fix with
   `adb shell cmd role add-role-holder android.app.role.ASSISTANT dev.moonbone.pocketclaude 0`.
+- The beta apps: `./gradlew -q :app:assembleBeta :wear:assembleBeta` →
+  `app/build/outputs/apk/beta/app-beta.apk`, package `dev.moonbone.pocketclaude.beta`,
+  installed next to the stable app (`adb install -r`, no uninstall). The assistant role
+  stays with the stable package. For adb commands on the beta use its package name
+  with the same class names: `-n dev.moonbone.pocketclaude.beta/dev.moonbone.pocketclaude.MainActivity`.
 - To look at a screen: `adb shell am start -f 0x34000000 -n dev.moonbone.pocketclaude/.MainActivity --es tab tasks --es task <id|inbox>`
   (the flags make the intent reach the running activity), then
   `adb exec-out screencap -p > shot.png`. Check what's on screen before any tap or

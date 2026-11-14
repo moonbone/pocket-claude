@@ -31,6 +31,21 @@ the Chrome tools, and `server/keep-guard.js` denies any page but
 keep.google.com. Chrome must be open with the Claude extension connected. See
 `server/src/keep.js`.
 
+**The agent** (the **Assistant** tab) works on your day by itself. A few times a
+day (07:45, 11:00, 14:00, 17:00, 20:00, set with `PC_AGENT_SLOTS`), when you
+write to it, or on "Run now", it goes over the open tasks, the next two days of
+the calendar and what the inbox scan proposed, and decides what to do. What
+stays on the laptop it does without asking: it adds tasks to the list, sets
+reminders that ring on the phone, researches a task on the web, writes a
+morning brief and notes. Anything that leaves the laptop waits for you: sending
+or answering mail, creating or changing a calendar event. Each of those is a
+card with the whole text; you can edit it, approve it or dismiss it, and what
+runs is exactly what you approved. It remembers what you tell it about yourself
+(you can see and delete each entry). Every step is its own sandboxed Claude run
+with its own tools, and no run has both untrusted text (mail, invitations, web)
+and a way out (send, WebSearch): the lists are in `server/src/agent-tools.js`,
+the design in `docs/agent-design.md`.
+
 **Auth.** Each request carries either `POCKET_TOKEN` or a JWT that lasts a day.
 The JWT is signed with `JWT_SECRET`, which never leaves the laptop. Minting
 one (`POST /pc/api/auth/token`) needs `POCKET_TOKEN`, and the request must come
@@ -60,6 +75,31 @@ npm start
 
 `sandbox.js`, `claude.js` and `remote.js` are copied from `~/git/wa-bot/src/`
 (see their header comments), not shared.
+
+## Beta
+
+A beta of the server and of both apps runs next to the stable ones, at the same
+address: nothing new to forward.
+
+- **Server.** The stable server passes `/pc/beta/api/*` to a beta server on
+  `127.0.0.1:8798` (`src/proxy.js`). The beta is `src/beta.js`, run from its own
+  worktree by `pocket-claude-beta.service`. It serves what is new (the agent)
+  and passes every other route back to the stable server, so tasks, inbox and
+  meetings exist once. It reads the stable server's `.env` (`PC_ENV_FILE`) and
+  keeps its own `data/` and `logs/`.
+
+  ```sh
+  git worktree add ~/git/pocket-claude-beta agentic-assistant
+  cd ~/git/pocket-claude-beta/server && npm ci
+  ln -s ~/git/pocket-claude-beta/server/pocket-claude-beta.service ~/.config/systemd/user/
+  systemctl --user daemon-reload && systemctl --user enable --now pocket-claude-beta.service
+  ```
+
+- **Apps.** `./gradlew :app:assembleBeta :wear:assembleBeta` builds
+  "Pocket Claude β" (`dev.moonbone.pocketclaude.beta`), which installs next to
+  the stable app and talks to `/pc/beta/api`. Paste `POCKET_TOKEN` in its
+  Settings like in the stable app. Its hourly task review and inbox
+  notifications start switched off, because the stable app already does them.
 
 ## Android
 
