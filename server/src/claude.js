@@ -9,6 +9,35 @@ const log = require('./logger');
 
 const CREDENTIALS = path.join(HOME, '.claude', '.credentials.json');
 
+// The hooks of a guarded run (see `guard` at runClaude, and tool-guard.js).
+// SessionStart is there only so the log shows the hooks ran, also in a run
+// that never called a tool.
+const GUARD_HOOK = [{ matcher: '', hooks: [{ type: 'command', command: '/usr/bin/node /guard/guard.js' }] }];
+const GUARD_SETTINGS = JSON.stringify({
+  hooks: { SessionStart: GUARD_HOOK, PreToolUse: GUARD_HOOK, PostToolUse: GUARD_HOOK, PostToolUseFailure: GUARD_HOOK },
+});
+
+// What the guard wrote: { alive, calls: [{ tool, input, allowed, reason }],
+// responses: [{ tool, input, response }], failures: [{ tool, input, error }] }.
+// `alive` false means no hook ran. A call that passed and has neither a
+// response nor a failure was cut off, and may or may not have happened.
+function readGuard(guardDir) {
+  const log = path.join(guardDir, 'log');
+  let lines = [];
+  try {
+    lines = fs.readFileSync(path.join(log, 'calls.jsonl'), 'utf8').split('\n').filter(Boolean)
+      .map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+  } catch {
+    // No call was made.
+  }
+  return {
+    alive: fs.existsSync(path.join(log, 'alive')),
+    calls: lines.filter((l) => l.event === 'pre'),
+    responses: lines.filter((l) => l.event === 'post'),
+    failures: lines.filter((l) => l.event === 'fail'),
+  };
+}
+
 const TIMEZONE = process.env.PC_TIMEZONE || 'Asia/Jerusalem';
 
 const CALENDAR = 'mcp__claude_ai_Google_Calendar__';
@@ -106,8 +135,20 @@ function syncCredentials(original, copyPath) {
 // `images` (base64 JPEG/PNG) go inside the message itself, via stream-json on
 // stdin, so seeing them doesn't need the Read tool and a run can stay without
 // any file access.
-function runClaude({ prompt, allowedTools = [], tools = null, images = [], mediaDir = null, calendar = false, timeout = 120000 }) {
-  let tmpDir, configCopy, credsDir, credsOriginal;
+//
+// `guard` (pocket-claude addition) holds the run to the tool calls the server
+// expects: { '<tool name>': { exact | match, max } }, enforced by a hook inside
+// the sandbox (tool-guard.js) that refuses any other call. A guarded run
+// resolves to { text, guard } instead of the text, where `guard` is what the
+// hook saw (readGuard); a failed one carries it as `err.guard`, because a run
+// that timed out may still have made its call.
+function runClaude({ prompt, allowedTools = [], tools = null, images = [], mediaDir = null, calendar = false, guard = null, timeout = 120000 }) {
+  let tmpDir, configCopy, credsDir, credsOriginal, guardDir;
+  if (guard) {
+    guardDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pocket-claude-guard-'));
+    fs.writeFileSync(path.join(guardDir, 'rules.json'), JSON.stringify(guard));
+    fs.mkdirSync(path.join(guardDir, 'log'));
+  }
   if (calendar) {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pocket-claude-cfg-'));
     configCopy = path.join(tmpDir, 'claude.json');
@@ -126,7 +167,7 @@ function runClaude({ prompt, allowedTools = [], tools = null, images = [], media
   // visible and its model/effort preferences do not apply. Pass them explicitly
   // or the run silently falls back to the default model.
   const args = [
-    ...sandboxArgs({ mediaDir, configCopy, credsDir }),
+    ...sandboxArgs({ mediaDir, configCopy, credsDir, guardDir }),
     'claude',
     '-p',
     ...(images.length ? ['--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'] : [prompt, '--output-format', 'text']),
@@ -137,6 +178,7 @@ function runClaude({ prompt, allowedTools = [], tools = null, images = [], media
   ];
   if (tools) args.push('--tools', tools.join(','));
   if (allowedTools.length) args.push('--allowedTools', ...allowedTools);
+  if (guard) args.push('--settings', GUARD_SETTINGS);
 
   return new Promise((resolve, reject) => {
     const child = execFile('bwrap', args, { timeout, maxBuffer: 10 * 1024 * 1024 }, (error, stdout, stderr) => {
@@ -144,12 +186,18 @@ function runClaude({ prompt, allowedTools = [], tools = null, images = [], media
         syncCredentials(credsOriginal, path.join(credsDir, '.credentials.json'));
         fs.rm(tmpDir, { recursive: true, force: true }, () => {});
       }
+      let seen;
+      if (guardDir) {
+        seen = readGuard(guardDir);
+        fs.rm(guardDir, { recursive: true, force: true }, () => {});
+      }
       // claude -p reports its own failures (auth, API errors) on stdout, so
       // stderr alone can be just noise — keep both.
       if (error) {
         const detail = [`exit=${error.code ?? error.signal}`, `stdout=${JSON.stringify(stdout.trim())}`, `stderr=${JSON.stringify(stderr.trim())}`];
-        return reject(new Error(`claude failed: ${detail.join(' ')}`));
+        return reject(Object.assign(new Error(`claude failed: ${detail.join(' ')}`), seen && { guard: seen }));
       }
+      if (guard) return resolve({ text: stdout.trim(), guard: seen });
       if (!images.length) return resolve(stdout.trim());
       const result = stdout.split('\n').map((line) => { try { return JSON.parse(line); } catch { return null; } })
         .find((msg) => msg?.type === 'result');

@@ -1,4 +1,5 @@
 const os = require('os');
+const path = require('path');
 
 const HOME = os.homedir();
 
@@ -10,7 +11,7 @@ const HOME = os.homedir();
 // home directory and mount in only what `claude` genuinely needs to run.
 // Nothing else on the filesystem exists as far as the sandboxed process is
 // concerned — no .env, no ssh keys, no project files.
-function sandboxArgs({ mediaDir, configCopy, credsDir }) {
+function sandboxArgs({ mediaDir, configCopy, credsDir, guardDir }) {
   const args = [
     // The parent process has POCKET_TOKEN and STT_TOKEN in its
     // environment, and bwrap inherits the environment by default. /proc is
@@ -73,6 +74,17 @@ function sandboxArgs({ mediaDir, configCopy, credsDir }) {
 
   if (mediaDir) {
     args.push('--ro-bind', mediaDir, mediaDir);
+  }
+
+  // A guarded run (claude.js, `guard`): the hook and its rules read-only, and
+  // the one directory it writes its log to. Such a run has no file tools, so
+  // only the hook can write there.
+  if (guardDir) {
+    args.push(
+      '--ro-bind', path.join(__dirname, 'tool-guard.js'), '/guard/guard.js',
+      '--ro-bind', path.join(guardDir, 'rules.json'), '/guard/rules.json',
+      '--bind', path.join(guardDir, 'log'), '/guard/log',
+    );
   }
 
   args.push('--chdir', mediaDir || '/tmp');
