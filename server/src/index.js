@@ -61,6 +61,9 @@ app.use('/pc/beta/api', authorize, proxyTo(BETA_URL));
 
 app.get('/pc/api/health', (req, res) => res.json({ ok: true, auth: req.auth }));
 
+// The agent (agent.js); its routes check nothing more than the auth above.
+app.use('/pc/api/agent', require('./agent-routes'));
+
 // A JWT good for a day. Only with POCKET_TOKEN itself (not a JWT, so one can't
 // renew itself), and only from the home LAN, never through CloudFront.
 app.post('/pc/api/auth/token', (req, res) => {
@@ -315,4 +318,5 @@ app.post('/pc/api/keep/lists/:id/dismiss', (req, res) => {
 
 resume();
 inbox.scheduleScans();
+require('./agent').start();
 app.listen(PORT, HOST, () => log.info(`pocket-claude listening on ${HOST}:${PORT}`));

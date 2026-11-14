@@ -1,0 +1,78 @@
+const express = require('express');
+const agent = require('./agent');
+const agentActions = require('./agent-actions');
+
+// The agent's API, mounted at /pc/api/agent after the auth check (index.js,
+// beta.js). The routes and their answers are the contract in
+// docs/agent-design.md.
+
+const router = express.Router();
+router.use(express.json());
+
+router.get('/', (req, res) => {
+  let since = null;
+  if (req.query.since !== undefined) {
+    since = Number(req.query.since);
+    if (!Number.isInteger(since) || since < 0) return res.status(400).json({ error: 'since is a seq number' });
+  }
+  res.json(agent.status(since));
+});
+
+router.post('/messages', (req, res) => {
+  const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+  if (!text || text.length > 4000) return res.status(400).json({ error: 'text is 1 to 4000 characters' });
+  res.status(201).json(agent.postMessage(text));
+});
+
+router.post('/runs', (req, res) => {
+  const { run, error, code } = agent.runNow();
+  if (error) return res.status(code).json({ error });
+  res.status(202).json(run);
+});
+
+router.get('/runs/:id', (req, res) => {
+  const run = agent.runs.get(req.params.id);
+  if (!run) return res.status(404).json({ error: 'no such run' });
+  res.json(agent.publicRun(run));
+});
+
+router.get('/actions/:id', (req, res) => {
+  const action = agent.actions.get(req.params.id);
+  if (!action) return res.status(404).json({ error: 'no such action' });
+  res.json(agent.publicAction(action));
+});
+
+router.post('/actions/:id/approve', (req, res) => {
+  const { action, error, code } = agentActions.approve(req.params.id, req.body);
+  if (error) return res.status(code).json({ error });
+  res.status(202).json(action);
+});
+
+router.post('/actions/:id/dismiss', (req, res) => {
+  const { action, error, code } = agentActions.dismiss(req.params.id);
+  if (error) return res.status(code).json({ error });
+  res.json(action);
+});
+
+router.delete('/reminders/:id', (req, res) => {
+  if (!agent.dismissReminder(req.params.id)) return res.status(404).json({ error: 'no such reminder' });
+  res.status(204).end();
+});
+
+router.delete('/memory/:id', (req, res) => {
+  if (!agent.deleteMemory(req.params.id)) return res.status(404).json({ error: 'no such memory entry' });
+  res.status(204).end();
+});
+
+router.patch('/settings', (req, res) => {
+  if (typeof req.body?.enabled !== 'boolean') return res.status(400).json({ error: 'enabled is true or false' });
+  res.json(agent.setEnabled(req.body.enabled));
+});
+
+// A body that isn't JSON, or too big: answered as JSON like every other error.
+router.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  res.status(err.status && err.status < 500 ? err.status : 500).json({ error: err.status && err.status < 500 ? 'the body must be JSON' : 'server error' });
+});
+
+module.exports = router;
