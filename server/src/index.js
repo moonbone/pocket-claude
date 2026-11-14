@@ -271,11 +271,12 @@ app.get('/pc/api/inbox/proposals', (req, res) => {
   res.json(inbox.pending());
 });
 
-// The owner's choice on a proposal: add it to the tasks, or dismiss it.
+// The owner's choice on a proposal: add it to the tasks, or dismiss it. The
+// agent adds with ?by=agent, which marks the task as not the owner's own.
 app.post('/pc/api/inbox/proposals/:id/:choice', (req, res) => {
   const state = { add: 'added', dismiss: 'dismissed' }[req.params.choice];
   if (!state) return res.status(404).json({ error: 'the choice is add or dismiss' });
-  const result = inbox.decide(req.params.id, state);
+  const result = inbox.decide(req.params.id, state, req.query.by === 'agent' ? 'agent' : undefined);
   if (!result) return res.status(404).json({ error: 'no such open proposal' });
   res.json(result);
 });

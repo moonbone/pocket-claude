@@ -57,6 +57,14 @@ function taskFields(body, { create = false } = {}) {
     fields.status = body.status;
   }
   if (create) fields.status ??= 'todo';
+  // `by: 'agent'` marks a task the agent made (agent.js). A run that had read
+  // mail wrote it, so it isn't the owner's words until the owner edits it or
+  // writes on it; until then the review, which has WebSearch, leaves it out.
+  if (create) {
+    if (body.by === 'agent') fields.by = 'agent';
+  } else {
+    fields.by = null;
+  }
   const now = new Date().toISOString();
   if (fields.status === 'done') fields.done = now;
   else if (fields.status) fields.done = null;
@@ -65,8 +73,9 @@ function taskFields(body, { create = false } = {}) {
   return fields;
 }
 
+// What the review goes over: the open tasks that are the owner's own.
 function openTasks() {
-  return tasks.list().filter((t) => t.status !== 'done');
+  return tasks.list().filter((t) => t.status !== 'done' && t.by !== 'agent');
 }
 
 function reviewPrompt(open, lastMessage) {
@@ -240,7 +249,7 @@ async function runReply(id) {
 // The owner writes on a task; Claude answers in the background (the phone
 // polls the task until `replying` is false).
 function postMessage(id, text) {
-  const task = addMessage(id, 'owner', text, { replying: true, replyError: null });
+  const task = addMessage(id, 'owner', text, { replying: true, replyError: null, by: null });
   log.info(`task message id=${id}`, `text=${JSON.stringify(text)}`);
   runReply(id);
   return task;

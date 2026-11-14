@@ -185,7 +185,8 @@ function startScan({ force = false } = {}) {
   return scan;
 }
 
-function decide(id, state) {
+// `by` is 'agent' when the agent, not the owner, added it (see taskFields).
+function decide(id, state, by) {
   const p = proposals.get(id);
   if (!p || p.state !== 'new') return null;
   let task = null;
@@ -193,7 +194,7 @@ function decide(id, state) {
     const link = p.threadId ? `https://mail.google.com/mail/u/0/#all/${p.threadId}` : '';
     const source = [p.from, p.subject && `"${p.subject}"`].filter(Boolean).join(', ');
     const notes = [p.notes, p.due && `Due: ${p.due}`, source && `Email: ${source}`, link].filter(Boolean).join('\n');
-    task = tasks.create(taskFields({ title: p.title, notes }, { create: true }));
+    task = tasks.create(taskFields({ title: p.title, notes, by }, { create: true }));
   }
   proposals.update(id, { state, ...(task && { task: task.id }) });
   return { proposal: proposals.get(id), task };
