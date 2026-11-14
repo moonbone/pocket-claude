@@ -1,0 +1,25 @@
+[Unit]
+Description=pocket-claude beta — the agent, behind the stable server (/home/maord/git/pocket-claude-beta/server)
+After=network-online.target pocket-claude.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# The agentic-assistant worktree. Its data/ and logs/ are its own.
+WorkingDirectory=/home/maord/git/pocket-claude-beta/server
+# Loopback only: the phone reaches it through the stable server, under
+# /pc/beta/api. The secrets are the stable server's .env, read in place.
+Environment=PORT=8798
+Environment=PC_HOST=127.0.0.1
+Environment=PC_UPSTREAM=http://127.0.0.1:8788
+Environment=PC_ENV_FILE=/home/maord/git/pocket-claude/server/.env
+ExecStart=/usr/bin/node src/beta.js
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+
+# Little sandboxing on purpose, as in pocket-claude.service: the untrusted work
+# runs inside bwrap (see src/sandbox.js).
+
+[Install]
+WantedBy=default.target
