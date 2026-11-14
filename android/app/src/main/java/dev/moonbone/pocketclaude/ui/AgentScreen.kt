@@ -36,6 +36,8 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -64,6 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
@@ -101,7 +104,7 @@ import java.io.IOException
 private object AgentUi {
     /** The owner's edits of an action's text, by "<action id>/subject" and "<action id>/body". */
     val edits = mutableStateMapOf<String, String>()
-    /** Actions approved from here, followed until done or failed (the server lists only pending and running ones). */
+    /** Actions approved from here, followed until done or failed (the server doesn't list done ones). */
     val tracked = mutableStateMapOf<String, AgentAction>()
     /** The cycle started by "Run now" or by a message, waited for. */
     val run = mutableStateOf<AgentRun?>(null)
@@ -246,7 +249,9 @@ fun AgentScreen(onOpenTask: (String) -> Unit) {
         actionErrors.remove(a.id)
         val subject = AgentUi.edits["${a.id}/subject"]?.takeIf { a.kind == "email" && it != a.field("subject") }
         val body = AgentUi.edits["${a.id}/body"]?.takeIf { (a.kind == "email" || a.kind == "email_reply") && it != a.field("body") }
-        val edit = if (subject != null || body != null) ApproveEdit(subject, body) else null
+        // The owner went through the "may already have been sent" dialog for this one.
+        val confirmRetry = (a.state == "failed" && a.needsCheck).takeIf { it }
+        val edit = ApproveEdit(subject, body, confirmRetry)
         scope.launch {
             try {
                 AgentUi.tracked[a.id] = api.approveAgentAction(a.id, edit)
@@ -311,7 +316,7 @@ fun AgentScreen(onOpenTask: (String) -> Unit) {
     }
 
     val s = state
-    // The server's view, except where an action approved here has finished (it's no longer listed then).
+    // The server's view, except where an action approved here has finished (a done one is no longer listed).
     val serverActions = s?.actions.orEmpty()
     val serverIds = serverActions.map { it.id }.toSet()
     val actions = serverActions.map { a -> AgentUi.tracked[a.id]?.takeIf { it.state == "done" || it.state == "failed" } ?: a } +
@@ -519,14 +524,18 @@ private fun StatusHeader(
     }
 }
 
-/** A labelled value from an action's payload, shown in full and selectable. */
+/**
+ * A labelled value from an action's payload, shown in full and selectable. Plain text unless
+ * [links]: the payload was written by a model that had read email and calendar invitations, so a
+ * link in it could be someone else's; only a link the app builds itself is made tappable.
+ */
 @Composable
-private fun Field(label: String, value: String) {
+private fun Field(label: String, value: String, links: Boolean = false) {
     if (value.isBlank()) return
     Column {
         Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         SelectionContainer {
-            Text(linkified(value), style = contentDirection(MaterialTheme.typography.bodyMedium), modifier = Modifier.fillMaxWidth())
+            Text(if (links) linkified(value) else AnnotatedString(value), style = contentDirection(MaterialTheme.typography.bodyMedium), modifier = Modifier.fillMaxWidth())
         }
     }
 }
@@ -572,12 +581,43 @@ private fun ActionCard(
 ) {
     val a = action
     val editable = a.approvable && !busy
-    val (icon, kindLabel, approveLabel) = when (a.kind) {
+    // Failed, but the tool may have been called: approving again could send it twice.
+    val mayHaveGone = a.state == "failed" && a.needsCheck
+    val isMail = a.kind == "email" || a.kind == "email_reply"
+    var confirming by remember(a.id) { mutableStateOf(false) }
+    val (icon, kindLabel, normalLabel) = when (a.kind) {
         "email" -> Triple(Icons.Default.Mail, "New email", "Approve & send")
         "email_reply" -> Triple(Icons.Default.Mail, "Reply to an email", "Approve & send")
         "event" -> Triple(Icons.Default.Event, "New calendar event", "Approve & create")
         "event_update" -> Triple(Icons.Default.EditCalendar, "Change a calendar event", "Approve & update")
         else -> Triple(Icons.Default.HourglassTop, a.kind.ifBlank { "Action" }, "Approve")
+    }
+    val approveLabel = when {
+        !mayHaveGone -> normalLabel
+        isMail -> "Send again anyway"
+        else -> "Try again anyway"
+    }
+    if (confirming) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text(if (isMail) "Send again?" else "Try again?") },
+            text = {
+                Text(
+                    if (isMail) {
+                        "This may already have been sent. Send it again?"
+                    } else {
+                        "This may already have been done in the calendar. Do it again?"
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirming = false
+                    onApprove()
+                }) { Text(approveLabel) }
+            },
+            dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel") } },
+        )
     }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -597,21 +637,32 @@ private fun ActionCard(
                     EditableField("Body", "${a.id}/body", a.field("body"), editable)
                 }
                 "email_reply" -> {
-                    // The reply goes to whoever Gmail answers in that thread. "To" is what the
-                    // draft run read there, so the thread itself is one tap away to check.
-                    Field("To (as the assistant read it)", a.field("to"))
+                    // The reply goes to exactly these addresses, whatever the thread had.
+                    Field("To", a.field("to"))
                     Field("Subject", a.field("subject"))
-                    a.field("threadId").takeIf { it.isNotBlank() }?.let { Field("Thread", "https://mail.google.com/mail/u/0/#all/$it") }
+                    // Built here from the thread id, so it's safe to tap.
+                    a.field("threadId").takeIf { it.isNotBlank() }?.let { Field("Thread", "https://mail.google.com/mail/u/0/#all/$it", links = true) }
                     EditableField("Body", "${a.id}/body", a.field("body"), editable)
                 }
                 "event" -> {
                     Field("Title", a.field("title"))
                     val allDay = a.field("allDay") == "true"
-                    Field("When", if (allDay) "${calendarTime(a.field("start"))} (all day)" else calendarSpan(a.field("start"), a.field("end")))
+                    val start = a.field("start")
+                    // An all-day event's end is its last day, inclusive.
+                    val end = a.field("end").takeIf { it.isNotBlank() && it != start }
+                    Field(
+                        "When",
+                        when {
+                            !allDay -> calendarSpan(start, a.field("end"))
+                            end != null -> "${calendarTime(start)} – ${calendarTime(end)} (all day)"
+                            else -> "${calendarTime(start)} (all day)"
+                        },
+                    )
                     Field("Where", a.field("location"))
                     Field("Description", a.field("description"))
                 }
                 "event_update" -> {
+                    a.field("calendarId").takeIf { it.isNotBlank() && it != "primary" }?.let { Field("Calendar", it) }
                     Field("Now", a.field("current"))
                     val changes = a.payload["changes"] as? JsonObject
                     changes?.forEach { (key, value) ->
@@ -627,7 +678,8 @@ private fun ActionCard(
                     Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Default.AutoAwesome, null, Modifier.size(18.dp))
                         SelectionContainer {
-                            Text(linkified(a.why), style = contentDirection(MaterialTheme.typography.bodySmall), modifier = Modifier.fillMaxWidth())
+                            // Plain text: the planner has read email, so a link here could be someone else's.
+                            Text(a.why, style = contentDirection(MaterialTheme.typography.bodySmall), modifier = Modifier.fillMaxWidth())
                         }
                     }
                 }
@@ -645,17 +697,36 @@ private fun ActionCard(
                     }
                     Field("Result", a.result.text())
                 }
-                "failed" -> Text(
-                    "Failed: ${a.error ?: a.result.text().ifBlank { "no reason given" }}. You can approve it again.",
-                    color = MaterialTheme.colorScheme.error,
-                    style = contentDirection(MaterialTheme.typography.bodyMedium),
-                )
+                "failed" -> {
+                    Text(
+                        "Failed: ${a.error ?: a.result.text().ifBlank { "no reason given" }}." +
+                            if (mayHaveGone) "" else " You can approve it again.",
+                        color = MaterialTheme.colorScheme.error,
+                        style = contentDirection(MaterialTheme.typography.bodyMedium),
+                    )
+                    if (mayHaveGone) {
+                        Surface(color = MaterialTheme.colorScheme.errorContainer, shape = CardDefaults.shape, modifier = Modifier.fillMaxWidth()) {
+                            Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Default.Warning, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onErrorContainer)
+                                Text(
+                                    if (isMail) {
+                                        "This may already have been sent. Check Sent in Gmail before sending it again."
+                                    } else {
+                                        "This may already have been done. Check the calendar before trying again."
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                            }
+                        }
+                    }
+                }
             }
             requestError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
             if (a.approvable) {
                 // Only a tap on this button sends: no swipe, and nothing while a request is out.
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
-                    Button(enabled = !busy, onClick = onApprove) {
+                    Button(enabled = !busy, onClick = { if (mayHaveGone) confirming = true else onApprove() }) {
                         if (busy) CircularProgressIndicator(Modifier.size(18.dp)) else Icon(Icons.Default.Check, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(approveLabel)
@@ -731,9 +802,13 @@ private fun FeedEntry(item: FeedItem, onOpenTask: (String) -> Unit) {
                 Text(item.title, style = contentDirection(MaterialTheme.typography.titleSmall), modifier = Modifier.fillMaxWidth())
             }
             if (!item.text.isNullOrBlank()) {
+                // Only web research results get tappable links. Everything else here is the
+                // planner's text, and it has read email and calendar invitations: a link in it
+                // could be someone else's, dressed up as the assistant's advice.
+                val links = item.kind == "work"
                 SelectionContainer {
                     Text(
-                        linkified(item.text),
+                        if (links) linkified(item.text) else AnnotatedString(item.text),
                         style = contentDirection(MaterialTheme.typography.bodyMedium),
                         color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.fillMaxWidth(),
@@ -758,7 +833,10 @@ private fun ConversationBubble(item: FeedItem) {
             Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!mine) Icon(Icons.Default.AutoAwesome, null, Modifier.size(18.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    SelectionContainer { Text(linkified(item.text.orEmpty()), style = contentDirection(MaterialTheme.typography.bodyMedium)) }
+                    // The owner's own words keep their links; the assistant's reply is the planner's
+                    // text, which has read email, so its links stay plain.
+                    val text = item.text.orEmpty()
+                    SelectionContainer { Text(if (mine) linkified(text) else AnnotatedString(text), style = contentDirection(MaterialTheme.typography.bodyMedium)) }
                     item.at?.let { Text(localTime(it), style = MaterialTheme.typography.bodySmall) }
                 }
             }

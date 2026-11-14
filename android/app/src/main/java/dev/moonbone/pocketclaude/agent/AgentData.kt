@@ -27,7 +27,7 @@ data class AgentState(
     val seq: Long = 0,
     /** Oldest first. */
     val feed: List<FeedItem> = emptyList(),
-    /** pending and running ones, oldest first. */
+    /** pending, running and failed ones (a failed one stays until dismissed or it expires), oldest first. */
     val actions: List<AgentAction> = emptyList(),
     /** scheduled ones, soonest first. */
     val reminders: List<AgentReminder> = emptyList(),
@@ -65,6 +65,11 @@ data class AgentAction(
     /** What the executor said; text or an object, so kept as JSON. */
     val result: JsonElement? = null,
     val error: String? = null,
+    /**
+     * A failed action that may have gone out anyway (the tool was called, or the server restarted
+     * while it ran). Approving it again needs [ApproveEdit.confirmRetry].
+     */
+    val needsCheck: Boolean = false,
 ) {
     /** Pending or failed: a failed one can be approved again. */
     val approvable get() = state == "pending" || state == "failed"
@@ -102,9 +107,12 @@ data class AgentRun(
 @Serializable
 data class AgentMessageResult(val item: FeedItem? = null, val run: AgentRun? = null)
 
-/** The owner's edit of an email before approving it; null fields are left out of the request. */
+/**
+ * The approve request: the owner's edit of an email, and [confirmRetry] once the owner has agreed
+ * to send again an action that may already have gone out. Null fields are left out of the request.
+ */
 @Serializable
-data class ApproveEdit(val subject: String? = null, val body: String? = null)
+data class ApproveEdit(val subject: String? = null, val body: String? = null, val confirmRetry: Boolean? = null)
 
 @Serializable
 data class AgentSettings(val enabled: Boolean)

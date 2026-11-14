@@ -397,9 +397,9 @@ class Api(context: Context) {
 
     suspend fun agentAction(id: String): AgentAction = agentJson.decodeFromString(get("/agent/actions/$id"))
 
-    /** [edit] only when the owner changed the text; the server then sends that instead of its draft. */
-    suspend fun approveAgentAction(id: String, edit: ApproveEdit?): AgentAction {
-        val body = if (edit == null) "{}" else agentJson.encodeToString(ApproveEdit.serializer(), edit)
+    /** [edit]'s text only when the owner changed it; the server then sends that instead of its draft. */
+    suspend fun approveAgentAction(id: String, edit: ApproveEdit): AgentAction {
+        val body = agentJson.encodeToString(ApproveEdit.serializer(), edit)
         return agentJson.decodeFromString(post("/agent/actions/$id/approve", body))
     }
 
