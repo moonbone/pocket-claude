@@ -2,7 +2,7 @@ const { runClaude } = require('./claude');
 const { Store } = require('./jobs');
 const backend = require('./backend');
 const prompts = require('./agent-prompts');
-const { OBSERVER_RUN, PLANNER_RUN, RESEARCH_RUN, DRAFT_REPLY_RUN } = require('./agent-tools');
+const { OBSERVER_RUN, PLANNER_RUN, RESEARCH_RUN, draftReplyRun } = require('./agent-tools');
 const log = require('./logger');
 
 // The agent: a few times a day (and whenever the owner writes to it) it reads
@@ -37,6 +37,10 @@ const LIMITS = {
 // Approvals executed per local day; the next one is answered 429.
 const MAX_EXECUTED_PER_DAY = envInt('PC_AGENT_MAX_EXECUTED_PER_DAY', 10);
 const MAX_MEMORY = envInt('PC_AGENT_MAX_MEMORY', 40);
+// Reminders waiting to fire, all together: each is a timer here and an alarm on the phone.
+const MAX_SCHEDULED = envInt('PC_AGENT_MAX_SCHEDULED_REMINDERS', 50);
+// A card nobody answered for this long is dismissed: what it answers has moved on.
+const EXPIRE_DAYS = envInt('PC_AGENT_ACTION_EXPIRE_DAYS', 7);
 const KEEP_FEED = 500;
 const KEEP_RUNS = 100;
 const KEEP_DAYS = 30;
@@ -55,9 +59,9 @@ const memory = new Store('agent-memory');
 const runs = new Store('agent-runs');
 const state = new Store('agent-state');
 // One entry per task the agent made (id = the task's id). The task itself
-// carries `by: 'agent'` until the owner edits it or writes on it (tasks.js);
-// this is the agent's own record, so a task it made is never researched on
-// the word of a server that doesn't keep the mark.
+// carries `by: 'agent'` until the owner rewrites its title or notes
+// (tasks.js); this is the agent's own record, so a task it made is never
+// researched on the word of a server that doesn't keep the mark.
 const agentTasks = new Store('agent-tasks');
 
 const STATE = 'state';
@@ -120,6 +124,8 @@ const publicFeed = (i) => ({
 const publicAction = (a) => ({
   id: a.id, at: a.at, kind: a.kind, title: a.title, why: a.why, state: a.state,
   taskId: a.taskId, payload: a.payload, result: a.result, error: a.error,
+  // A failed action that may have gone out after all (agent-actions.js).
+  needsCheck: a.needsCheck === true,
 });
 const publicReminder = (r) => ({ id: r.id, at: r.at, text: r.text, taskId: r.taskId, state: r.state });
 const publicRun = (r) => ({
@@ -130,8 +136,19 @@ function prune() {
   for (const old of sortedFeed().slice(0, -KEEP_FEED)) feed.remove(old.id);
   for (const old of runs.list().slice(KEEP_RUNS)) runs.remove(old.id);
   const cutoff = Date.now() - KEEP_DAYS * 86400000;
+  // A card left unanswered is dismissed after a while, and one for an event
+  // whose time has passed at once: approving it later would send a reply to a
+  // conversation that has moved on, or put a past event in the calendar.
+  const stale = Date.now() - EXPIRE_DAYS * 86400000;
+  const nowLocal = prompts.localStamp(new Date());
   for (const a of actions.list()) {
     if (['done', 'dismissed'].includes(a.state) && Date.parse(a.updated || a.created) < cutoff) actions.remove(a.id);
+    if (!['pending', 'failed'].includes(a.state)) continue;
+    const passed = a.kind === 'event' && (a.payload.allDay ? a.payload.end < nowLocal.slice(0, 10) : a.payload.start < nowLocal);
+    if (passed || Date.parse(a.updated || a.created) < stale) {
+      actions.update(a.id, { state: 'dismissed', expired: true });
+      log.info(`agent action expired id=${a.id}`, `kind=${a.kind}`, passed ? 'its time has passed' : `unanswered for ${EXPIRE_DAYS} days`);
+    }
   }
   for (const r of reminders.list()) {
     if (r.state !== 'scheduled' && Date.parse(r.at) < cutoff) reminders.remove(r.id);
@@ -178,10 +195,12 @@ function deleteMemory(id) {
 }
 
 const sameAction = (a, b) => a.kind === b.kind && JSON.stringify(a.payload) === JSON.stringify(b.payload);
-const openActions = () => actions.list().reverse().filter((a) => ['pending', 'running'].includes(a.state));
+// What the owner still has to decide on, oldest first. A failed action is
+// among them: it can be approved again, and must not be proposed a second time.
+const openActions = () => actions.list().reverse().filter((a) => ['pending', 'running', 'failed'].includes(a.state));
 
 function createAction({ kind, title, why, taskId, payload }) {
-  const action = actions.create({ at: new Date().toISOString(), kind, title, why, state: 'pending', taskId, payload, result: null, error: null });
+  const action = actions.create({ at: new Date().toISOString(), kind, title, why, state: 'pending', taskId, payload, result: null, error: null, needsCheck: false });
   addFeed({ kind: 'action', title, text: why, taskId, actionId: action.id, notify: true });
   log.info(`agent action proposed id=${action.id}`, `kind=${kind}`);
   return action;
@@ -192,8 +211,14 @@ function createAction({ kind, title, why, taskId, payload }) {
 async function observe(runId) {
   const started = Date.now();
   try {
-    const digest = prompts.parseDigest(await runClaude({ prompt: prompts.observerPrompt(), ...OBSERVER_RUN, timeout: 300000 }));
-    log.info(`agent observer done run=${runId}`, `events=${digest.events.length}`, `ms=${Date.now() - started}`);
+    // The events come from what the calendar returned (the guard's log); the
+    // run's answer picks among them and adds what it noticed.
+    const { text, guard } = await runClaude({ prompt: prompts.observerPrompt(), ...OBSERVER_RUN, timeout: 300000 });
+    const seen = prompts.calendarEvents(guard.responses);
+    const digest = prompts.parseDigest(text, seen);
+    const refused = guard.calls.filter((c) => !c.allowed).length;
+    log.info(`agent observer done run=${runId}`, `events=${digest.events.length}`, `returned=${seen.size}`, `calls=${guard.calls.length}`, `ms=${Date.now() - started}`);
+    if (refused || !guard.alive) log.error(`agent observer run=${runId}`, guard.alive ? `${refused} calls refused` : 'the guard did not run');
     return digest;
   } catch (err) {
     // The plan can still be made without the calendar; the prompt says so.
@@ -227,8 +252,18 @@ async function research(run, task) {
 
 async function draftReply(run, proposal, instruction) {
   const started = Date.now();
-  const draft = prompts.parseDraft(await runClaude({ prompt: prompts.draftReplyPrompt(proposal, instruction), ...DRAFT_REPLY_RUN, timeout: 300000 }));
-  log.info(`agent draft run=${run.id}`, `proposal=${proposal.id}`, `drafted=${Boolean(draft)}`, `ms=${Date.now() - started}`);
+  const { text, guard } = await runClaude({
+    prompt: prompts.draftReplyPrompt(proposal, instruction),
+    ...draftReplyRun(proposal.threadId),
+    timeout: 300000,
+  });
+  // The message answered and its sender are looked up in the thread as Gmail
+  // returned it to this run; a draft that names anything else is dropped.
+  const messages = prompts.threadMessages(guard.responses, proposal.threadId);
+  const draft = prompts.parseDraft(text, messages);
+  const refused = guard.calls.filter((c) => !c.allowed).length;
+  log.info(`agent draft run=${run.id}`, `proposal=${proposal.id}`, `drafted=${Boolean(draft)}`, `messages=${messages.size}`, `ms=${Date.now() - started}`);
+  if (refused) log.error(`agent draft run=${run.id}`, `${refused} calls refused:`, guard.calls.filter((c) => !c.allowed).map((c) => c.reason).join('; '));
   return draft;
 }
 
@@ -289,6 +324,10 @@ async function applyPlan(run, plan, { open, proposals }) {
   const scheduled = reminders.list().filter((r) => r.state === 'scheduled');
   for (const r of plan.reminders) {
     if (scheduled.some((s) => s.at === r.at && s.text === r.text)) continue;
+    if (scheduled.length >= MAX_SCHEDULED) {
+      log.error(`agent reminder skipped run=${run.id}: ${MAX_SCHEDULED} are already waiting`);
+      break;
+    }
     const reminder = reminders.create({ ...r, state: 'scheduled' });
     scheduled.push(reminder);
     scheduleReminder(reminder);
@@ -348,7 +387,7 @@ async function runCycle(run) {
     const open = taskList.filter((t) => t.status !== 'done').slice(0, PROMPT_TASKS);
     const researchable = new Set(open.filter((t) => {
       // The owner's own, or one of the agent's that the owner has since made
-      // theirs (an edit or a message sets `by` to null).
+      // theirs (rewriting its title or notes sets `by` to null).
       return t.by !== 'agent' && (!agentTasks.get(t.id) || t.by === null);
     }).map((t) => t.id));
     const pendingNow = openActions();
@@ -394,6 +433,13 @@ async function runCycle(run) {
         researchable,
         proposals,
         events: new Map((digest?.events || []).map((e) => [e.id, e])),
+        // Addresses the owner typed: in any message to the agent, and in
+        // memory, which only takes an address from such a message.
+        knownAddresses: new Set([
+          ...sortedFeed().filter((i) => i.kind === 'owner').flatMap((i) => prompts.addressesIn(i.text)),
+          ...memory.list().flatMap((m) => prompts.addressesIn(m.text)),
+        ]),
+        ownerText: messages.map((m) => m.text).join('\n'),
         briefAllowed: brief,
         memoryAllowed: message,
         message,
@@ -517,8 +563,8 @@ function scheduleSlots() {
 let started = false;
 
 // After a restart: what was running was cut off. An action that was being
-// executed may or may not have gone out, so it is failed with a warning
-// rather than retried.
+// executed may or may not have gone out, so it is failed and marked
+// `needsCheck`: approving it again takes the owner's word that they looked.
 function start() {
   if (started) return;
   started = true;
@@ -527,7 +573,7 @@ function start() {
   }
   for (const a of actions.list()) {
     if (a.state === 'running') {
-      actions.update(a.id, { state: 'failed', error: 'interrupted by a server restart: check whether it went through before approving again' });
+      actions.update(a.id, { state: 'failed', needsCheck: true, error: 'השרת הופעל מחדש באמצע הביצוע, ולא ידוע אם הפעולה בוצעה. כדאי לבדוק לפני שמאשרים שוב.' });
     }
   }
   prune();

@@ -9,8 +9,8 @@
 //
 // Every task made here is marked `by: 'agent'` (tasks.js, taskFields): a run
 // that had read mail wrote it, so the hourly review and the agent's own
-// research, which search the web, leave it alone until the owner edits it or
-// writes on it.
+// research, which search the web, leave it alone until the owner rewrites its
+// title or notes.
 
 const UPSTREAM = (process.env.PC_UPSTREAM || '').replace(/\/+$/, '');
 

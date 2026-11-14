@@ -9,41 +9,37 @@
 // owner's approval, and is then done by an executor that sees only the
 // approved payload and holds exactly one write tool.
 //
-// Each run is { tools, allowedTools, calendar }, passed to runClaude as is:
-// `tools` is the built-in tool set ([] = none: no Read, Bash, files), and the
-// claude.ai connectors exist only with `calendar: true`. Every connector name
-// was checked against the connectors' tool lists (2026-11-14).
+// Each run is { tools, allowedTools, calendar, guard }, passed to runClaude as
+// is: `tools` is the built-in tool set ([] = none: no Read, Bash, files), and
+// the claude.ai connectors exist only with `calendar: true`. Every connector
+// name was checked against the connectors' tool lists (2026-11-14).
+//
+// `guard` narrows a tool further, per call (tool-guard.js): which arguments a
+// call must have and how many calls there may be. A tool list can't say that,
+// and a prompt only asks. The guard also logs what each call returned, so the
+// server reads the calendar's and Gmail's own answers instead of trusting what
+// the run says they were.
 
 const { CALENDAR_TOOLS } = require('./claude');
 
 const GMAIL = 'mcp__claude_ai_Gmail__';
 
-// Gmail, reading only. Not: send_message, reply, forward (they send),
-// create_draft, update_draft, delete_draft (a draft is one tap from being sent,
-// and nothing here needs one: an email goes out through an approval card),
-// labels, trash, spam (they change the mailbox).
-const GMAIL_READ = [
-  `${GMAIL}search_threads`,
-  `${GMAIL}get_thread`,
-  `${GMAIL}get_message`,
-  `${GMAIL}list_labels`,
-];
-
-// Google Calendar, reading only. Not: create_event, update_event (outside
-// effects, only through an approval card), delete_event and respond_to_event
-// (never given to anything: one deletes, the other answers the organizer).
-const CALENDAR_READ = [
-  CALENDAR_TOOLS.list,
-  CALENDAR_TOOLS.search,
-  CALENDAR_TOOLS.get,
-  CALENDAR_TOOLS.listCalendars,
-  CALENDAR_TOOLS.suggestTime,
-];
-
-// The calendar observer: the next 48 hours, as a JSON digest the server checks.
-// Invitations carry other people's text, so nothing else: no web search, no
-// mail, no write.
-const OBSERVER_RUN = { tools: [], allowedTools: CALENDAR_READ, calendar: true };
+// The calendar observer: the next 48 hours. Invitations carry other people's
+// text, so nothing else: no web search, no mail, no write.
+// Not: search_events, get_event, suggest_time (nothing the two below don't
+// give, and each is one more way to wander), create_event, update_event
+// (outside effects, only through an approval card), delete_event and
+// respond_to_event (never given to anything: one deletes, the other answers
+// the organizer).
+// The events of the digest are taken from what list_events returned (the
+// guard's log), not from the run's answer: the run only picks which of them
+// matter.
+const OBSERVER_RUN = {
+  tools: [],
+  allowedTools: [CALENDAR_TOOLS.list, CALENDAR_TOOLS.listCalendars],
+  calendar: true,
+  guard: { [CALENDAR_TOOLS.list]: { max: 12 }, [CALENDAR_TOOLS.listCalendars]: { max: 2 } },
+};
 
 // The planner reads everything (tasks, the digest, inbox proposals that were
 // written from mail, memory, the feed) and so may do nothing at all: no tool,
@@ -55,21 +51,40 @@ const PLANNER_RUN = { tools: [], allowedTools: [], calendar: false };
 // (title, notes, the owner's own messages), never from what the planner wrote.
 const RESEARCH_RUN = { tools: ['WebSearch'], allowedTools: ['WebSearch'], calendar: false };
 
-// Drafting a reply to one inbox thread: Gmail read only. The thread is
-// untrusted, so no web search and no send: the draft comes back as JSON and
-// becomes an approval card.
-const DRAFT_REPLY_RUN = { tools: [], allowedTools: GMAIL_READ, calendar: true };
+// Drafting a reply to one inbox thread: get_thread, and only for that thread.
+// Not: search_threads, get_message, list_labels (the rest of the mailbox is
+// not this run's business, and a thread that says "look up X and put it in
+// the reply" must find nothing to look up), and nothing that sends, drafts,
+// labels or deletes. No web search: the thread is untrusted.
+// The draft comes back as JSON and becomes an approval card; who the reply
+// goes to is read from the logged thread, not from the draft.
+const draftReplyRun = (threadId) => ({
+  tools: [],
+  allowedTools: [`${GMAIL}get_thread`],
+  calendar: true,
+  guard: { [`${GMAIL}get_thread`]: { match: { threadId }, max: 3 } },
+});
 
 // The executors, one per action kind, run only after the owner approved the
 // action. Each sees the approved payload and nothing else, and holds exactly
 // the one tool that does that action: no read tools either, so there is
 // nothing in the run that someone else wrote.
 // Not, for any kind: forward, drafts, delete_event, respond_to_event, sharing.
-const EXECUTOR_RUNS = {
-  email: { tools: [], allowedTools: [`${GMAIL}send_message`], calendar: true },
-  email_reply: { tools: [], allowedTools: [`${GMAIL}reply`], calendar: true },
-  event: { tools: [], allowedTools: [CALENDAR_TOOLS.create], calendar: true },
-  event_update: { tools: [], allowedTools: [CALENDAR_TOOLS.update], calendar: true },
+const EXECUTOR_TOOLS = {
+  email: `${GMAIL}send_message`,
+  email_reply: `${GMAIL}reply`,
+  event: CALENDAR_TOOLS.create,
+  event_update: CALENDAR_TOOLS.update,
 };
 
-module.exports = { OBSERVER_RUN, PLANNER_RUN, RESEARCH_RUN, DRAFT_REPLY_RUN, EXECUTOR_RUNS };
+// `args` are the arguments built by the server from the approved payload
+// (agent-prompts.js, toolArguments). The guard lets the tool run once, with
+// exactly these: no added bcc, attendee or attachment, no second message.
+const executorRun = (kind, args) => ({
+  tools: [],
+  allowedTools: [EXECUTOR_TOOLS[kind]],
+  calendar: true,
+  guard: { [EXECUTOR_TOOLS[kind]]: { exact: args, max: 1 } },
+});
+
+module.exports = { OBSERVER_RUN, PLANNER_RUN, RESEARCH_RUN, draftReplyRun, executorRun, EXECUTOR_TOOLS };
