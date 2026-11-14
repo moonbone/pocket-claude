@@ -22,10 +22,19 @@ machine. This file is the contract between the server and the phone app.
 3. **The server builds every prompt that has a way out.** The planner has read
    untrusted text, so nothing it writes goes into a WebSearch run: a research
    job is named by task id only and the server builds the prompt from the task.
-4. **Limits.** One cycle at a time. Caps per cycle on new tasks, reminders,
+4. **A run is held to its calls, and the server reads the source itself.**
+   A tool list says which tools a run has, not with what arguments or how
+   often, and a prompt only asks. So the runs that touch the owner's accounts
+   have a guard (`tool-guard.js`, a hook inside the sandbox): the executor's
+   one call must have exactly the approved arguments, once; the draft run may
+   read only its one thread. The guard also logs what each call returned, and
+   what can be read from that log is not taken from the run's answer: the
+   events of the digest, who a reply goes to, and whether an approved action
+   went out.
+5. **Limits.** One cycle at a time. Caps per cycle on new tasks, reminders,
    workers and proposed actions; a cap on executed actions per day; an on/off
    switch. All in `agent.js` as named constants with env overrides.
-5. The model and effort are whatever `runClaude` uses today (`PC_MODEL`,
+6. The model and effort are whatever `runClaude` uses today (`PC_MODEL`,
    `PC_EFFORT`). Nothing here changes them.
 
 ## A cycle
@@ -34,12 +43,12 @@ Each step is its own sandboxed `runClaude` (a sub-agent with its own tools):
 
 | Step | Reads | Tools | Writes |
 |---|---|---|---|
-| Calendar observer | the calendar, next 48h | Calendar read only (`calendar: true`) | a JSON digest: events, conflicts, things to prepare |
+| Calendar observer | the calendar, next 48h | Calendar `list_events` and `list_calendars` only | which events matter, conflicts, things to prepare. The events themselves (title, time, calendar, guests) are taken from what `list_events` returned |
 | Mail | nothing new: the pending inbox proposals of the existing scan (Gmail read only) | none | none |
 | Planner | open tasks, calendar digest, pending proposals, memory, pending actions, upcoming reminders, recent feed, the owner's message if there is one | **none** (`tools: []`) | a JSON plan |
-| Worker `research` (≤2 per cycle together with drafts) | one task, by id. Only the owner's own: a task the agent made is marked `by: 'agent'` and is not researched until the owner edits it or writes on it | WebSearch only | a result for the feed |
-| Worker `draft_reply` | one mail thread, by the thread id of an inbox proposal | Gmail read only | a proposed reply → an approval card |
-| Executor (only after approval) | the approved payload, nothing else | exactly one write tool | the action's result |
+| Worker `research` (≤2 per cycle together with drafts) | one task, by id. Only the owner's own: a task the agent made is marked `by: 'agent'` and is not researched until the owner rewrites its title or notes, and the notes of a task that came from mail are left out | WebSearch only | a result for the feed |
+| Worker `draft_reply` | one mail thread, by the thread id of an inbox proposal | Gmail `get_thread`, on that thread only | a proposed reply → an approval card. The recipient is the sender of the answered message as Gmail returned it, not what the draft says |
+| Executor (only after approval) | the approved arguments, nothing else | exactly one write tool, one call, exactly those arguments | the action's result, decided from the guard's log |
 
 The plan (planner output), every field validated and clipped by the server:
 
@@ -59,6 +68,18 @@ The plan (planner output), every field validated and clipped by the server:
 
 `reminders[].at` is local time (Asia/Jerusalem, `PC_TIMEZONE`); the server
 turns it into an ISO instant. A reminder in the past is dropped.
+
+What the server drops from a plan, whatever the planner wrote:
+
+- an `email` to an address the owner never wrote (in a message to the agent or
+  in memory);
+- an `event_update` of an event the digest doesn't mark `canChange`: one with
+  guests, or one the owner didn't organize. The calendar id comes from the
+  digest too;
+- an all-day `event` longer than 31 days;
+- a `memory` entry with an address, a web address or a long number that isn't
+  in the owner's message;
+- invisible and direction-changing characters, everywhere.
 
 When a cycle runs: at the slots in `PC_AGENT_SLOTS` (default
 `07:45,11:00,14:00,17:00,20:00`, local time; the first one writes the brief),
@@ -108,8 +129,9 @@ All under `/pc/api/agent` (the beta app reaches the same routes at
 
 - `feed`: items with `seq > since`, oldest first, at most 100. Without `since`:
   the latest 100, oldest first.
-- `actions`: those waiting for the owner (`pending`) and those being executed
-  (`running`), oldest first.
+- `actions`: those waiting for the owner (`pending`), those being executed
+  (`running`) and those that failed (`failed`, until approved again, dismissed
+  or expired), oldest first.
 - `reminders`: `scheduled` ones, soonest first.
 - `seq`: the highest seq there is; the phone stores it and asks `since` it.
 - `lastRun`/`nextRun` may be null.
@@ -142,18 +164,28 @@ Unknown kinds must be shown as a plain note by the app.
 
 ```json
 { "id": "", "at": "", "kind": "email_reply", "title": "", "why": "",
-  "state": "pending", "taskId": null, "payload": {}, "result": null, "error": null }
+  "state": "pending", "taskId": null, "payload": {}, "result": null, "error": null,
+  "needsCheck": false }
 ```
 
 `state`: `pending` → `running` → `done` | `failed`; or `pending` → `dismissed`.
 A `failed` action can be approved again.
 
+`needsCheck` is true on a failed action that may have gone out after all: the
+tool was called and then failed or never answered, the run ended without a
+log, or the server restarted while it ran. The app must tell the owner to look
+(Sent in Gmail, the calendar) and ask before approving again, and then send
+`confirmRetry`. A failed action without it never reached the tool.
+
+An action nobody answered for `PC_AGENT_ACTION_EXPIRE_DAYS` (7) days, and an
+`event` card whose time has passed, is dismissed by the server.
+
 | kind | payload | executed with |
 |---|---|---|
 | `email` | `{ "to": ["a@b"], "cc": [], "subject": "", "body": "" }` | Gmail `send_message` only |
-| `email_reply` | `{ "threadId": "", "messageId": "", "to": "shown only", "subject": "shown only", "body": "" }` | Gmail `reply` only |
-| `event` | `{ "title": "", "start": "2026-11-15T10:00", "end": "2026-11-15T11:00", "allDay": false, "location": "", "description": "" }` (local time, no attendees) | Calendar `create_event` only |
-| `event_update` | `{ "eventId": "", "current": "shown only: title and time now", "changes": { "title": "", "start": "", "end": "", "location": "", "description": "" } }` (only the changed keys) | Calendar `update_event` only |
+| `email_reply` | `{ "threadId": "", "messageId": "", "to": ["a@b"], "subject": "shown only", "body": "" }`: the reply goes to exactly `to`, the sender of that message | Gmail `reply` only |
+| `event` | `{ "title": "", "start": "2026-11-15T10:00", "end": "2026-11-15T11:00", "allDay": false, "location": "", "description": "" }` (local time, no attendees; for an all-day event `end` is its last day) | Calendar `create_event` only |
+| `event_update` | `{ "eventId": "", "calendarId": "primary", "current": "shown only: title and time now", "changes": { "title": "", "start": "", "end": "", "location": "", "description": "" } }` (only the changed keys) | Calendar `update_event` only |
 
 **Reminder**
 
@@ -173,7 +205,7 @@ so it rings on time; it must not notify twice for the same `reminderId`.
 | `POST /agent/runs` | none | `202 Run`: the new cycle, or the one already running |
 | `GET /agent/runs/:id` | | `Run` |
 | `GET /agent/actions/:id` | | `Action` |
-| `POST /agent/actions/:id/approve` | optional `{ "subject": "", "body": "" }` for `email`, `{ "body": "" }` for `email_reply`: the owner's edit, which replaces the payload's text before execution | `202 Action` (`running`); `409` if not `pending`/`failed`; `429` when the day's cap is reached |
+| `POST /agent/actions/:id/approve` | optional `{ "subject": "", "body": "" }` for `email`, `{ "body": "" }` for `email_reply`: the owner's edit, which replaces the payload's text before execution; `{ "confirmRetry": true }` for an action with `needsCheck` | `202 Action` (`running`); `409` if not `pending`/`failed`, or if it has `needsCheck` and the body has no `confirmRetry`; `429` when the day's cap is reached |
 | `POST /agent/actions/:id/dismiss` | none | `200 Action` (`dismissed`); `409` if not `pending`/`failed` |
 | `DELETE /agent/reminders/:id` | | `204` |
 | `DELETE /agent/memory/:id` | | `204` |
@@ -189,10 +221,11 @@ execute.
 
 | File | What |
 |---|---|
-| `agent-tools.js` | the tool list of every run above, with what's left out and why |
+| `agent-tools.js` | the tool list and the guard rules of every run above, with what's left out and why |
+| `tool-guard.js` | the hook that holds a run to those rules and logs what its calls returned; mounted into the sandbox by `runClaude` when a run has `guard` |
 | `agent-prompts.js` | the prompts, and the parsers that validate and clip each JSON answer |
 | `agent.js` | stores, a cycle, the queue, slots and reminder timers; exports `start()` (resume after a restart, schedule) and what the routes need |
-| `agent-actions.js` | approve/dismiss and the executor |
+| `agent-actions.js` | approve/dismiss, the executor, and what its outcome was |
 | `agent-routes.js` | exports an `express.Router()` with the routes above, relative to `/agent` (it calls `express.json()` itself) |
 | `backend.js` | the task list, local or through the stable server |
 | `beta.js` | entry point of the beta server |

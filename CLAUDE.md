@@ -50,16 +50,24 @@ anything that sends or shares must never meet in one run:
 | Hourly task review | WebSearch only | `tasks.js` `runReview` |
 | Reply on a task | the list in `task-tools.js`: Gmail read + drafts (no send/reply/forward), Calendar read/create/update, Docs/Drive read/create/edit (no share/trash), Dropbox read only, WebSearch | `tasks.js` `runReply` |
 | Inbox scan (07:55, 17:55) | Gmail read only, nothing else | `inbox.js` `SCAN_TOOLS` |
-| Agent: calendar observer | Calendar read only | `agent-tools.js` |
+| Agent: calendar observer | Calendar `list_events` and `list_calendars` only; the digest's events are read from what they returned | `agent-tools.js` |
 | Agent: planner | none at all (it reads mail-derived proposals and the calendar digest) | `agent-tools.js` |
 | Agent: research worker | WebSearch only; the server builds the prompt from the task, never from the planner's text | `agent-tools.js` |
-| Agent: draft-reply worker | Gmail read only | `agent-tools.js` |
-| Agent: executor, after the owner approved | exactly one write tool for the approved kind (Gmail send or reply, Calendar create or update) | `agent-tools.js`, `agent-actions.js` |
+| Agent: draft-reply worker | Gmail `get_thread`, held to the one thread; the recipient is read from what it returned | `agent-tools.js` |
+| Agent: executor, after the owner approved | exactly one write tool for the approved kind (Gmail send or reply, Calendar create or update), held to one call with exactly the approved arguments | `agent-tools.js`, `agent-actions.js` |
 | Keep list from a photo | none to read; then Chrome on keep.google.com only | `keep.js` |
 
 The owner reviews `task-tools.js` directly: keep it the single place for the reply
 run's tools, with what's left out and why. The same goes for `agent-tools.js` and
 the agent's runs.
+
+A tool list can't say with what arguments a tool is called or how often. Where that
+matters a run also gets `guard` (`runClaude({ guard })`, rules in `agent-tools.js`):
+`tool-guard.js` runs as a hook inside the sandbox, refuses a call the rules don't
+allow, and logs every call and what it returned. `runClaude` then resolves to
+`{ text, guard }`. Take from that log whatever it holds (the events, the sender of a
+mail, whether a send happened) and not from the run's answer. Test the guard with
+read-only tools only.
 
 ## Features and where they live
 
@@ -78,7 +86,9 @@ the agent's runs.
   `PC_AGENT_SLOTS`, on "Run now" and on a message from the owner. A cycle is
   observer → planner → workers. Tasks, reminders, notes and research happen without
   asking; mail and calendar writes become approval cards and run only after
-  `POST /agent/actions/:id/approve`, on the text the owner read. It reaches the task
+  `POST /agent/actions/:id/approve`, on the text the owner read. A failed action
+  that may have gone out anyway is marked `needsCheck` and needs `confirmRetry` to
+  run again. It reaches the task
   list only through `backend.js` (HTTP to the stable server in the beta).
 - **Home screen widget** (`tasks/TasksWidget.kt`), **meetings** (`meetings.js`),
   **Keep list** (`keep.js`), **coffee machine** (`home.js`), **watch app** (`android/wear`).
