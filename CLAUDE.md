@@ -52,6 +52,7 @@ anything that sends or shares must never meet in one run:
 | Inbox scan (07:55, 17:55) | Gmail read only, nothing else | `inbox.js` `SCAN_TOOLS` |
 | Agent: calendar observer | Calendar `list_events` and `list_calendars` only; the digest's events are read from what they returned | `agent-tools.js` |
 | Agent: planner | none at all (it reads mail-derived proposals and the calendar digest) | `agent-tools.js` |
+| Agent: voice router (beta) | none at all: it reads only the owner's transcribed words and picks the quick helper, the agent or both | `agent-tools.js`, `voice.js` |
 | Agent: research worker | WebSearch only; the server builds the prompt from the task, never from the planner's text | `agent-tools.js` |
 | Agent: draft-reply worker | Gmail `get_thread`, held to the one thread; the recipient is read from what it returned | `agent-tools.js` |
 | Agent: executor, after the owner approved | exactly one write tool for the approved kind (Gmail send or reply, Calendar create or update), held to one call with exactly the approved arguments | `agent-tools.js`, `agent-actions.js` |

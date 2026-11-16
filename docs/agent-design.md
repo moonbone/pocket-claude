@@ -87,6 +87,35 @@ on "run now", and when the owner writes to the agent. If a cycle is running, a
 new request waits for it (one is queued at most; a second message joins the
 queued one).
 
+## Spoken requests: the agent is the front door
+
+In the beta, every spoken request (the phone's assistant, which is the beta
+app, and the beta watch's Ask) goes to `voice.js` instead of the stable
+server's voice helper. A routing run (no tools, only the owner's transcribed
+words) picks one of:
+
+- `quick`: the stable server's voice helper (`assistant.js`: calendar, web
+  search, the coffee machine, a handoff to the computer) gets the owner's
+  words, as before, and answers in seconds. The request and its answer are
+  added to the feed (`owner` and `reply` with `via`), but no cycle answers
+  them.
+- `assistant`: the words become an owner message (`via: 'voice'`) and start a
+  cycle. The phone says so at once; the answer is the cycle's `reply`.
+- `both`: both get the words; each is told which part the quick helper does
+  (`quickPart`, shown to the planner as `quickHelperDoes`).
+
+Anything unclear, or a routing run that fails, goes to the assistant. A
+request with the shared screen, and a meeting action item, is not routed: it
+holds other people's text, so it goes to the stable server untouched.
+
+The routes are the stable server's (`POST /commands`, `POST /voice`,
+`GET /commands/:id`, the last falling through to the stable server for a
+command it doesn't know). A command has two more fields: `route`
+(`quick|assistant|both`, null when not routed) and `agentRun`, the cycle that
+will answer. The phone, given `agentRun` (from its own request, or from the
+watch over the Data Layer), follows that cycle and syncs the feed when it
+ends, so the answer is notified at once instead of at the next 15-minute sync.
+
 ## Where the tasks are
 
 The agent never opens the task files. It goes through `server/src/backend.js`:
@@ -226,6 +255,8 @@ execute.
 | `agent-prompts.js` | the prompts, and the parsers that validate and clip each JSON answer |
 | `agent.js` | stores, a cycle, the queue, slots and reminder timers; exports `start()` (resume after a restart, schedule) and what the routes need |
 | `agent-actions.js` | approve/dismiss, the executor, and what its outcome was |
+| `voice.js` | spoken requests in the beta: the routing run, and the hand-off to the quick helper and the agent |
+| `stt.js` | the speech-to-text client (shared with `meetings.js`) |
 | `agent-routes.js` | exports an `express.Router()` with the routes above, relative to `/agent` (it calls `express.json()` itself) |
 | `backend.js` | the task list, local or through the stable server |
 | `beta.js` | entry point of the beta server |
