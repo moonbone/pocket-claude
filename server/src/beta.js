@@ -49,6 +49,9 @@ app.get('/pc/api/health', (req, res) => res.json({ ok: true, auth: req.auth, bet
 
 app.use('/pc/api/agent', require('./agent-routes'));
 
+// Spoken requests: the agent is the front door (voice.js).
+app.use('/pc/api', require('./voice').router);
+
 // Everything else is the stable server's. A JWT can't be minted this way: the
 // request arrives there with a Via header (see proxy.js).
 app.use('/pc/api', proxyTo(UPSTREAM));

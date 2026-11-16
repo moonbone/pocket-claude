@@ -285,7 +285,12 @@ function plannerPrompt(c) {
     '  (the owner\'s own, with no guests), and only the keys that change.',
     '- Reminders are for a specific moment the owner should act; local time, in the future.',
     c.messages.length
-      ? '- The owner wrote to you (OWNER MESSAGES): answer it in "reply", and do what they asked within the plan.'
+      ? [
+        '- The owner wrote to you (OWNER MESSAGES): answer it in "reply", and do what they asked within the plan.',
+        '  A message with "via": "voice" was spoken and transcribed: allow for recognition errors. Its',
+        '  "quickHelperDoes" is the part a separate quick voice helper (calendar, web search, the coffee',
+        '  machine, a session on the computer) is already doing: leave that part alone and do the rest.',
+      ].join('\n')
       : '- No message from the owner this time: "reply" is null.',
     c.memoryAllowed
       ? '- "memory": facts or preferences the owner told you in their message that you will need later (short, one per entry). Empty if none. Copy an address, a phone number or a link exactly as the owner wrote it: the server drops an entry with one that is not in their message.'
@@ -328,7 +333,7 @@ function plannerPrompt(c) {
     ...json(c.actions),
     '--- REMINDERS SET ---',
     ...json(c.reminders),
-    '--- RECENT FEED (oldest first) ---',
+    '--- RECENT FEED (oldest first; an owner item with "via": "voice" was spoken; with "quickHelperOnly": true it went to the quick voice helper alone, and a reply with "via": "quick" is what that helper answered and did) ---',
     ...json(c.feed),
     '--- OWNER MESSAGES ---',
     ...json(c.messages),

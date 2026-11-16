@@ -111,16 +111,28 @@ const sortedFeed = () => [...feed.items.values()].sort((a, b) => a.seq - b.seq);
 
 // Every item gets the next seq; the counter lives in agent-state, so it keeps
 // growing across restarts and the phone's `since` stays valid.
-function addFeed({ kind, title = '', text = '', taskId = null, actionId = null, reminderId = null, notify = false }) {
+// `via` says where an `owner` or `reply` item came from: 'voice' for what the
+// owner said to the voice button, 'quick' for the quick voice helper's answer
+// (voice.js). `quickPart` on a spoken message is the part the quick helper
+// does, so the cycle leaves it alone; `handled: 'quick'` marks a spoken
+// request that went to the quick helper only, which no cycle answers.
+function addFeed({ kind, title = '', text = '', taskId = null, actionId = null, reminderId = null, notify = false, via = null, quickPart = null, handled = null }) {
   const seq = getState().seq + 1;
   state.update(STATE, { seq });
-  return feed.create({ seq, at: new Date().toISOString(), kind, title, text, taskId, actionId, reminderId, notify });
+  return feed.create({
+    seq, at: new Date().toISOString(), kind, title, text, taskId, actionId, reminderId, notify,
+    ...(via && { via }), ...(quickPart && { quickPart }), ...(handled && { handled }),
+  });
 }
 
 const publicFeed = (i) => ({
   id: i.id, seq: i.seq, at: i.at, kind: i.kind, title: i.title, text: i.text,
-  taskId: i.taskId, actionId: i.actionId, reminderId: i.reminderId, notify: i.notify,
+  taskId: i.taskId, actionId: i.actionId, reminderId: i.reminderId, notify: i.notify, via: i.via || null,
 });
+
+// The owner messages a cycle hasn't answered yet. A spoken request the quick
+// helper took alone is not one: it was answered there.
+const unanswered = (i) => i.kind === 'owner' && i.handled !== 'quick' && i.seq > getState().answeredSeq;
 const publicAction = (a) => ({
   id: a.id, at: a.at, kind: a.kind, title: a.title, why: a.why, state: a.state,
   taskId: a.taskId, payload: a.payload, result: a.result, error: a.error,
@@ -379,7 +391,7 @@ async function runCycle(run) {
   const message = run.kind === 'message';
   // The owner's messages this cycle answers: all not answered yet, up to now.
   // One that arrives while it runs waits for the queued cycle.
-  const messages = message ? sortedFeed().filter((i) => i.kind === 'owner' && i.seq > getState().answeredSeq) : [];
+  const messages = message ? sortedFeed().filter(unanswered) : [];
   const answeredUpTo = messages.length ? messages[messages.length - 1].seq : null;
   try {
     prune();
@@ -419,9 +431,14 @@ async function runCycle(run) {
       actions: pendingNow.map(actionSummary),
       reminders: reminders.list().filter((r) => r.state === 'scheduled').sort((a, b) => a.at.localeCompare(b.at))
         .map((r) => ({ at: prompts.localStamp(new Date(r.at)), text: r.text, taskId: r.taskId || undefined })),
-      feed: sortedFeed().filter((i) => i.kind !== 'owner' || i.seq <= getState().answeredSeq).slice(-PROMPT_FEED)
-        .map((i) => ({ at: prompts.localStamp(new Date(i.at)), kind: i.kind, title: i.title || undefined, text: clip(i.text, 300) })),
-      messages: messages.map((m) => ({ at: prompts.localStamp(new Date(m.at)), text: m.text })),
+      feed: sortedFeed().filter((i) => !unanswered(i)).slice(-PROMPT_FEED)
+        .map((i) => ({ at: prompts.localStamp(new Date(i.at)), kind: i.kind, via: i.via || undefined, quickHelperOnly: i.handled === 'quick' || undefined, title: i.title || undefined, text: clip(i.text, 300) })),
+      messages: messages.map((m) => ({
+        at: prompts.localStamp(new Date(m.at)),
+        via: m.via || undefined,
+        text: m.text,
+        quickHelperDoes: m.quickPart || undefined,
+      })),
     });
 
     const planStarted = Date.now();
@@ -514,10 +531,22 @@ function requestCycle(kind) {
   return run;
 }
 
-function postMessage(text) {
-  const item = addFeed({ kind: 'owner', text });
-  log.info(`agent message seq=${item.seq}`, `chars=${text.length}`);
+// `via` and `quickPart` for a spoken request (voice.js); see addFeed.
+function postMessage(text, { via = null, quickPart = null } = {}) {
+  const item = addFeed({ kind: 'owner', text, via, quickPart });
+  log.info(`agent message seq=${item.seq}`, `chars=${text.length}`, ...(via ? [`via=${via}`] : []));
   return { item: publicFeed(item), run: publicRun(requestCycle('message')) };
+}
+
+// A spoken request the quick helper took alone, and then its answer: both go
+// into the conversation so the owner sees one thread, and later cycles know
+// what was asked and done. Neither starts a cycle.
+function noteQuickRequest(text) {
+  return publicFeed(addFeed({ kind: 'owner', text, via: 'voice', handled: 'quick' }));
+}
+
+function noteQuickReply(text) {
+  return publicFeed(addFeed({ kind: 'reply', text, via: 'quick' }));
 }
 
 function runNow() {
@@ -584,6 +613,6 @@ function start() {
 module.exports = {
   LIMITS, MAX_EXECUTED_PER_DAY,
   actions, addFeed, publicAction, publicRun, publicFeed,
-  runs, start, status, postMessage, runNow, setEnabled, dismissReminder, deleteMemory,
+  runs, start, status, postMessage, noteQuickRequest, noteQuickReply, runNow, setEnabled, dismissReminder, deleteMemory,
   parseSlots, slotTimes,
 };

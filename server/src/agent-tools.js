@@ -46,6 +46,12 @@ const OBSERVER_RUN = {
 // no connector. Its only output is a JSON plan the server validates and acts on.
 const PLANNER_RUN = { tools: [], allowedTools: [], calendar: false };
 
+// Routing a spoken request (voice.js): it reads only the owner's transcribed
+// words and answers which helper gets them. No tool and no connector: it has
+// nothing to do but choose. Each helper gets the owner's own words; when both
+// get them, each is also told which part the other one does.
+const ROUTER_RUN = { tools: [], allowedTools: [], calendar: false };
+
 // Research on one task: web search only, and no connectors, so nothing of the
 // owner's can be read in it. Its prompt is built by the server from the task
 // (title, notes, the owner's own messages), never from what the planner wrote.
@@ -87,4 +93,4 @@ const executorRun = (kind, args) => ({
   guard: { [EXECUTOR_TOOLS[kind]]: { exact: args, max: 1 } },
 });
 
-module.exports = { OBSERVER_RUN, PLANNER_RUN, RESEARCH_RUN, draftReplyRun, executorRun, EXECUTOR_TOOLS };
+module.exports = { OBSERVER_RUN, PLANNER_RUN, ROUTER_RUN, RESEARCH_RUN, draftReplyRun, executorRun, EXECUTOR_TOOLS };
