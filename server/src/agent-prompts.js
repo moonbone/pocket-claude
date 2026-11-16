@@ -92,8 +92,22 @@ const CALENDAR_ID = /^[0-9a-zA-Z_@.#-]{1,256}$/;
 const EMAIL = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
 const email = (v) => (typeof v === 'string' && v.trim().length <= 254 && EMAIL.test(v.trim()) ? v.trim() : '');
 
+// A Hebrew abbreviation is often written with a plain double quote (צה"ל,
+// עו"ד), which ends a JSON string early. Between two Hebrew letters a quote
+// can't be JSON's own (that one is next to a colon, a comma, a bracket or a
+// space), so on a failed parse it becomes the Hebrew gershayim and is tried again.
+const HEBREW_QUOTE = /([\u05d0-\u05ea])"(?=[\u05d0-\u05ea])/g;
+
 function parseJson(raw) {
-  const parsed = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1));
+  const body = raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1);
+  let parsed;
+  try {
+    parsed = JSON.parse(body);
+  } catch (err) {
+    const repaired = body.replace(HEBREW_QUOTE, '$1\u05f4');
+    if (repaired === body) throw err;
+    parsed = JSON.parse(repaired);
+  }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('the answer is not a JSON object');
   return parsed;
 }
