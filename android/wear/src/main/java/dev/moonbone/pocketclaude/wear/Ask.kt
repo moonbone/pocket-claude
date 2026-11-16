@@ -172,6 +172,7 @@ object Ask {
                 }
                 progress(if (request is Request.Voice && start.text.isNullOrEmpty()) "Transcribing…" else "Claude is working…")
                 val cmd = api.poll(start) { heard -> progress("Claude is working…", heard) }
+                cmd.agentRun?.let { run -> AppScope.launch { PhoneLink.agentRun(app, run) } }
                 val failed = cmd.status != "done"
                 HistoryEntry(
                     time = System.currentTimeMillis(),

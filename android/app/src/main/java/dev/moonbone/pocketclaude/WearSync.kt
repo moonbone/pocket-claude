@@ -6,6 +6,7 @@ import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
+import dev.moonbone.pocketclaude.agent.AgentRunWorker
 import dev.moonbone.pocketclaude.meetings.MeetingRecorderService
 
 /**
@@ -22,6 +23,9 @@ object WearSync {
     const val PATH_MEETING_START = "/pocket/meeting/start"
     const val PATH_MEETING_STOP = "/pocket/meeting/stop"
     private const val PATH_MEETING_STATE = "/pocket/meeting/state"
+
+    // The watch asked something the agent will answer; the payload is the agent run's id.
+    const val PATH_AGENT_RUN = "/pocket/agent-run"
 
     /** Tells the watch whether a meeting is being recorded (since, or 0) and why a start failed. */
     fun pushMeeting(context: Context, since: Long?, error: String? = null) {
@@ -50,8 +54,10 @@ object WearSync {
 
 /**
  * Requests from the watch: the token (when it has none yet, e.g. it was saved
- * before the watch app was installed), and starting or stopping a meeting
- * recording on the phone.
+ * before the watch app was installed), starting or stopping a meeting
+ * recording on the phone, and an agent run to wait for. The watch talks to the
+ * server directly, so only it knows the run; the phone is where the answer is
+ * notified.
  */
 class WearSyncService : WearableListenerService() {
     override fun onMessageReceived(event: MessageEvent) {
@@ -67,6 +73,10 @@ class WearSyncService : WearableListenerService() {
             WearSync.PATH_MEETING_STOP -> {
                 if (MeetingRecorderService.recordingSince.value == null) WearSync.pushMeeting(this, null)
                 else MeetingRecorderService.stop(this)
+            }
+            WearSync.PATH_AGENT_RUN -> {
+                val id = String(event.data, Charsets.UTF_8)
+                if (id.isNotBlank()) AgentRunWorker.enqueue(this, id)
             }
         }
     }

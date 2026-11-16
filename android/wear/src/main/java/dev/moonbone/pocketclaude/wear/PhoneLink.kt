@@ -26,6 +26,7 @@ private const val TAG = "PocketWear"
 object PhoneLink {
     const val PATH_CONFIG = "/pocket/config"
     const val PATH_REQUEST = "/pocket/config/request"
+    private const val PATH_AGENT_RUN = "/pocket/agent-run"
 
     private val configUri: Uri = Uri.Builder().scheme(PutDataRequest.WEAR_URI_SCHEME).path(PATH_CONFIG).build()
 
@@ -66,6 +67,19 @@ object PhoneLink {
             if (runCatching { pull(context) }.getOrDefault(false)) return true
         }
         return false
+    }
+
+    /**
+     * The server passed a request to the agent, which answers in a run a minute or two later.
+     * The phone is where that answer is notified, and it only syncs every 15 minutes unless it
+     * knows a run to wait for, so tell it. No phone in reach: the answer comes with its next sync.
+     */
+    suspend fun agentRun(context: Context, runId: String) = withContext(Dispatchers.IO) {
+        val nodes = runCatching { Tasks.await(Wearable.getNodeClient(context).connectedNodes) }.getOrDefault(emptyList())
+        for (node in nodes) {
+            runCatching { Tasks.await(Wearable.getMessageClient(context).sendMessage(node.id, PATH_AGENT_RUN, runId.toByteArray(Charsets.UTF_8))) }
+                .onFailure { Log.w(TAG, "agent run to ${node.displayName} failed", it) }
+        }
     }
 }
 

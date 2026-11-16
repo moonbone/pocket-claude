@@ -24,6 +24,10 @@ data class Command(
     val text: String? = null,
     val reply: String? = null,
     val error: String? = null,
+    /** How the beta server routed a voice request: quick, assistant or both; null when it wasn't routed. */
+    val route: String? = null,
+    /** The agent run that will answer a request passed to the agent. */
+    val agentRun: String? = null,
 )
 
 @Serializable

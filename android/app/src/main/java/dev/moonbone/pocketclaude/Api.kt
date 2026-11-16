@@ -22,6 +22,7 @@ import dev.moonbone.pocketclaude.agent.AgentAction
 import dev.moonbone.pocketclaude.agent.AgentMessageResult
 import dev.moonbone.pocketclaude.agent.AgentRun
 import dev.moonbone.pocketclaude.agent.AgentSettings
+import dev.moonbone.pocketclaude.agent.AgentRunWorker
 import dev.moonbone.pocketclaude.agent.AgentState
 import dev.moonbone.pocketclaude.agent.ApproveEdit
 import java.io.File
@@ -37,6 +38,10 @@ data class Command(
     val speak: String? = null,
     val sessionUrl: String? = null,
     val error: String? = null,
+    /** How the beta server routed a voice request: quick, assistant or both; null when it wasn't routed. */
+    val route: String? = null,
+    /** The agent run that will answer a request passed to the agent. */
+    val agentRun: String? = null,
 )
 
 @Serializable
@@ -168,6 +173,7 @@ class ApiException(val code: Int, message: String) : IOException(message)
 /** The pocket-claude server. Claude runs take tens of seconds, so every request is post-then-poll. */
 class Api(context: Context) {
     private val prefs = Prefs(context)
+    private val appContext = context.applicationContext
 
     /** /pc/api, or /pc/beta/api in the beta build. The JWT is still minted at the stable path ([refreshJwt]). */
     private fun url(path: String): HttpUrl = "${prefs.serverUrl.trimEnd('/')}${BuildConfig.API_PATH}$path".toHttpUrl()
@@ -240,7 +246,7 @@ class Api(context: Context) {
     }
 
     suspend fun command(text: String, lang: String, screenId: String? = null): Command =
-        poll(json.decodeFromString(post("/commands", json.encodeToString(CommandRequest.serializer(), CommandRequest(text, lang, screenId)))))
+        followAgent(poll(json.decodeFromString(post("/commands", json.encodeToString(CommandRequest.serializer(), CommandRequest(text, lang, screenId))))))
 
     /** Hands the server the shared screen; the id goes with the next request, which uses it up. */
     suspend fun uploadScreen(screen: ScreenContext): String {
@@ -256,7 +262,13 @@ class Api(context: Context) {
         val target = url("/voice").newBuilder().addQueryParameter("lang", lang)
             .apply { screenId?.let { addQueryParameter("screen", it) } }.build()
         val body = withContext(Dispatchers.IO) { call(request(target).post(wav.toRequestBody(WAV_TYPE)).build()) }
-        return poll(json.decodeFromString(body), onHeard)
+        return followAgent(poll(json.decodeFromString(body), onHeard))
+    }
+
+    /** The agent answers a request passed to it in its own run: notify that answer as soon as it's there. */
+    private fun followAgent(cmd: Command): Command {
+        cmd.agentRun?.let { AgentRunWorker.enqueue(appContext, it) }
+        return cmd
     }
 
     /** Waits out a running command. A few failed polls in a row are tolerated: mobile data drops. */

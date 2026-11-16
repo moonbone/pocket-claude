@@ -109,7 +109,7 @@
             android:name=".agent.ReminderReceiver"
             android:exported="false" />
 
-        <!-- The watch app asks here for the server URL and token, and starts and stops meeting recordings. -->
+        <!-- The watch app asks here for the server URL and token, starts and stops meeting recordings, and hands over agent runs to wait for. -->
         <service
             android:name=".WearSyncService"
             android:exported="true">
@@ -122,6 +122,10 @@
                 <data
                     android:host="*"
                     android:pathPrefix="/pocket/meeting/"
+                    android:scheme="wear" />
+                <data
+                    android:host="*"
+                    android:path="/pocket/agent-run"
                     android:scheme="wear" />
             </intent-filter>
         </service>
