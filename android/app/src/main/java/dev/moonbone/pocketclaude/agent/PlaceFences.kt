@@ -53,7 +53,36 @@ object PlaceFences {
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
 
     private class Fence(val id: String, val lat: Double, val lng: Double, val radius: Float, val transition: Int) {
-        val signature get() = "$lat,$lng,$radius,$transition"
+        // "2": leaving fences are registered for entering too (see apply); bumping it re-adds the old ones.
+        val signature get() = "$lat,$lng,$radius,$transition,2"
+        val leaving get() = transition == Geofence.GEOFENCE_TRANSITION_EXIT
+    }
+
+    private const val MAX_EVENTS = 60
+
+    /** One line in the phone's record of geofence events ([Prefs.placeEvents]). Ids and times only, never where. */
+    fun note(context: Context, line: String) {
+        Log.i(TAG, line)
+        synchronized(this) {
+            val prefs = Prefs(context)
+            val stamp = java.text.SimpleDateFormat("dd/MM HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+            val lines = prefs.placeEvents.lines().filter { it.isNotBlank() } + "$stamp $line"
+            val dropped = (lines.size - MAX_EVENTS).coerceAtLeast(0)
+            prefs.placeEvents = lines.drop(dropped).joinToString("\n")
+            prefs.placeEventsSent = (prefs.placeEventsSent - dropped).coerceAtLeast(0)
+        }
+    }
+
+    fun events(context: Context): List<String> = Prefs(context).placeEvents.lines().filter { it.isNotBlank() }
+
+    /** The lines the server hasn't had yet, and marks them sent once [send] succeeds. */
+    suspend fun reportEvents(context: Context, send: suspend (List<String>) -> Unit) {
+        val prefs = Prefs(context)
+        val all = events(context)
+        val fresh = all.drop(prefs.placeEventsSent.coerceAtMost(all.size))
+        if (fresh.isEmpty()) return
+        send(fresh)
+        synchronized(this) { prefs.placeEventsSent = (prefs.placeEventsSent + fresh.size).coerceAtMost(events(context).size) }
     }
 
     /**
@@ -78,6 +107,14 @@ object PlaceFences {
             val transition = if (target.leave) Geofence.GEOFENCE_TRANSITION_EXIT else Geofence.GEOFENCE_TRANSITION_ENTER
             Fence(REMINDER + r.id, place.lat, place.lng, target.meters.toFloat(), transition)
         }
+        // Play services can drop fences without telling the app. Once a day, at the first sync
+        // after 03:00, every fence is added again, when the owner is most likely home and still.
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        if (hour >= 3 && prefs.placeFencesRenewed != today) {
+            prefs.placeFencesRenewed = today
+            forget(context)
+        }
         apply(context, (departures + reminderFences).take(LIMIT))
     }
 
@@ -91,7 +128,10 @@ object PlaceFences {
     }
 
     /** Play services dropped every fence (location was switched off): the next sync adds them all again. */
-    fun forget(context: Context) = synchronized(this) { Prefs(context).placeFences = emptySet() }
+    fun forget(context: Context) {
+        note(context, "forgot all fences")
+        synchronized(this) { Prefs(context).placeFences = emptySet() }
+    }
 
     fun cachedReminders(context: Context): List<AgentReminder> =
         runCatching { json.decodeFromString<List<AgentReminder>>(Prefs(context).placeReminders) }.getOrDefault(emptyList())
@@ -105,6 +145,7 @@ object PlaceFences {
 
         val gone = registered.keys - wantedIds
         if (gone.isNotEmpty()) {
+            note(context, "removed ${gone.joinToString(" ")}")
             // Recorded as gone right away: a fence that outlives this (the call failed) is ignored by the receiver.
             client.removeGeofences(gone.toList())
             synchronized(this) { prefs.placeFences = prefs.placeFences.filter { it.substringBefore('|') !in gone }.toSet() }
@@ -119,34 +160,52 @@ object PlaceFences {
             prefs.placeFenceError = "No location permission."
             return
         }
+        // A fence for leaving is registered for entering too, with entering as its initial trigger:
+        // Play services then knows the owner is inside (an event the receiver only records), and
+        // leaving is a real transition. Registered for leaving alone, with no initial trigger,
+        // the fence stayed in an unknown state all day and leaving work never rang.
+        // A fence for arriving has no initial trigger: one made while already there waits for
+        // the next time the owner arrives.
+        val (leaving, arriving) = added.partition { it.leaving }
+        register(context, client, leaving, GeofencingRequest.INITIAL_TRIGGER_ENTER, Geofence.GEOFENCE_TRANSITION_ENTER or Geofence.GEOFENCE_TRANSITION_EXIT)
+        register(context, client, arriving, 0, Geofence.GEOFENCE_TRANSITION_ENTER)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun register(context: Context, client: com.google.android.gms.location.GeofencingClient, fences: List<Fence>, initial: Int, transitions: Int) {
+        if (fences.isEmpty()) return
+        val prefs = Prefs(context)
         val request = GeofencingRequest.Builder()
-            // A reminder made while already there (or already away) waits for a real crossing.
-            .setInitialTrigger(0)
-            .addGeofences(added.map {
+            .setInitialTrigger(initial)
+            .addGeofences(fences.map {
                 Geofence.Builder()
                     .setRequestId(it.id)
                     .setCircularRegion(it.lat, it.lng, it.radius)
                     .setExpirationDuration(Geofence.NEVER_EXPIRE)
-                    .setTransitionTypes(it.transition)
+                    .setTransitionTypes(transitions)
                     .build()
             })
             .build()
+        val names = fences.joinToString(" ") { "${it.id}(${it.radius.toInt()}m)" }
         try {
             client.addGeofences(request, pendingIntent(context))
                 .addOnSuccessListener {
                     synchronized(this) {
-                        val ids = added.map { it.id }.toSet()
+                        val ids = fences.map { it.id }.toSet()
                         prefs.placeFences = prefs.placeFences.filter { it.substringBefore('|') !in ids }.toSet() +
-                            added.map { "${it.id}|${it.signature}" }
+                            fences.map { "${it.id}|${it.signature}" }
                     }
                     prefs.placeFenceError = ""
+                    note(context, "added $names")
                 }
                 .addOnFailureListener { e ->
                     Log.w(TAG, "addGeofences failed", e)
                     prefs.placeFenceError = describe(e)
+                    note(context, "adding $names failed: ${describe(e)}")
                 }
         } catch (e: SecurityException) {
             prefs.placeFenceError = "No location permission."
+            note(context, "adding $names failed: no location permission")
         }
     }
 
@@ -171,11 +230,19 @@ object PlaceFences {
     internal fun onEvent(context: Context, intent: Intent) {
         val event = GeofencingEvent.fromIntent(intent) ?: return
         if (event.hasError()) {
+            note(context, "error ${event.errorCode}")
             if (event.errorCode == GeofenceStatusCodes.GEOFENCE_NOT_AVAILABLE) forget(context)
             return
         }
+        val entered = event.geofenceTransition == Geofence.GEOFENCE_TRANSITION_ENTER
+        val cached = cachedReminders(context)
         for (fence in event.triggeringGeofences.orEmpty()) {
             val id = fence.requestId
+            val leaveFence = id.startsWith(DEPARTURE) ||
+                (id.startsWith(REMINDER) && cached.firstOrNull { it.id == id.removePrefix(REMINDER) }?.place?.leave == true)
+            note(context, "${if (entered) "entered" else "left"} $id")
+            // Entering a fence that is there for leaving only tells Play services the owner is inside.
+            if (entered && leaveFence) continue
             when {
                 id.startsWith(REMINDER) -> arrived(context, id.removePrefix(REMINDER))
                 id.startsWith(DEPARTURE) -> departed(context, id.removePrefix(DEPARTURE))
@@ -212,11 +279,30 @@ class PlaceFenceReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) = PlaceFences.onEvent(context, intent)
 }
 
-/** Geofences don't survive a reboot or an app update: register them again. */
+/**
+ * Geofences don't survive a reboot or an app update: register them again, a minute later. Play
+ * services clears an updated app's fences on its own schedule, and fences added at once were
+ * wiped right after (seen on the phone: "added", then none left).
+ */
 class PlaceBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
-            PlaceFences.restore(context)
+            PlaceFences.note(context, if (intent.action == Intent.ACTION_BOOT_COMPLETED) "boot" else "app updated")
+            PlaceRestoreWorker.enqueue(context)
+        }
+    }
+}
+
+class PlaceRestoreWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        PlaceFences.restore(applicationContext)
+        return Result.success()
+    }
+
+    companion object {
+        fun enqueue(context: Context) {
+            val request = OneTimeWorkRequestBuilder<PlaceRestoreWorker>().setInitialDelay(1, TimeUnit.MINUTES).build()
+            WorkManager.getInstance(context).enqueueUniqueWork("place-restore", ExistingWorkPolicy.REPLACE, request)
         }
     }
 }

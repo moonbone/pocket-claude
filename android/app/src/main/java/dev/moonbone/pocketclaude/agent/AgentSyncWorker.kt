@@ -99,6 +99,11 @@ class AgentSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                 }
             }
             PlaceFences.sync(context, state.reminders, places)
+            try {
+                PlaceFences.reportEvents(context) { Api(context).placeEvents(it) }
+            } catch (e: IOException) {
+                // Sent with the next sync.
+            }
         }
 
         /** Idempotent: called on every app start, keeps the existing schedule. */

@@ -1,6 +1,7 @@
 const express = require('express');
 const agent = require('./agent');
 const agentActions = require('./agent-actions');
+const log = require('./logger');
 
 // The agent's API, mounted at /pc/api/agent after the auth check (index.js,
 // beta.js). The routes and their answers are the contract in
@@ -70,6 +71,14 @@ router.put('/places', (req, res) => {
   const { places, error } = agent.setPlaces(req.body?.places);
   if (error) return res.status(400).json({ error });
   res.json({ places });
+});
+
+// The phone's record of geofence events (fence ids and times, never where),
+// logged here so a reminder that didn't ring can be traced.
+router.post('/places/events', (req, res) => {
+  const lines = Array.isArray(req.body?.lines) ? req.body.lines.filter((l) => typeof l === 'string').slice(0, 100) : [];
+  for (const l of lines) log.info('agent place event', JSON.stringify(l.slice(0, 300)));
+  res.status(204).end();
 });
 
 router.post('/departures', (req, res) => {

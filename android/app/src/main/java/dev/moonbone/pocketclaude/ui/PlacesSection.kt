@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddLocationAlt
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.AlertDialog
@@ -168,6 +169,11 @@ fun PlacesSection(places: List<Place>, onPlaces: (List<Place>) -> Unit) {
                     )
                     Text("Update when I leave", style = MaterialTheme.typography.labelSmall)
                 }
+                // To check the place is where the owner meant: a wrong point never rings.
+                IconButton(onClick = {
+                    val uri = Uri.parse("geo:${p.lat},${p.lng}?q=${p.lat},${p.lng}(${Uri.encode(p.name)})")
+                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                }) { Icon(Icons.Default.Map, "Show on map") }
                 IconButton(onClick = { deleting = p }) { Icon(Icons.Default.Delete, "Delete place") }
             }
         }
@@ -195,6 +201,17 @@ fun PlacesSection(places: List<Place>, onPlaces: (List<Place>) -> Unit) {
             }
         }
         error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+
+        // What the phone saw of the fences, for when a reminder didn't ring.
+        var showEvents by remember { mutableStateOf(false) }
+        val events = remember(resumed, showEvents) { PlaceFences.events(context).takeLast(20).reversed() }
+        if (places.isNotEmpty()) {
+            TextButton(onClick = { showEvents = !showEvents }) { Text(if (showEvents) "Hide recent place events" else "Recent place events") }
+            if (showEvents) {
+                if (events.isEmpty()) Text("None yet.", style = MaterialTheme.typography.bodySmall)
+                for (line in events) Text(line, style = MaterialTheme.typography.bodySmall)
+            }
+        }
     }
 
     edit?.let { e ->

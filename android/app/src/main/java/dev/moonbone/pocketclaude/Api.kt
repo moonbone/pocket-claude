@@ -436,6 +436,14 @@ class Api(context: Context) {
         withContext(Dispatchers.IO) { call(request(url("/agent/places")).put(body.toRequestBody(JSON_TYPE)).build()) }
     }
 
+    /** Lines from the phone's record of geofence events, for the server's log: fence ids and times, never where. */
+    suspend fun placeEvents(lines: List<String>) {
+        val body = kotlinx.serialization.json.buildJsonObject {
+            put("lines", kotlinx.serialization.json.JsonArray(lines.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+        }.toString()
+        post("/agent/places/events", body)
+    }
+
     /** The phone rang a place reminder. 404 unknown, 409 no longer scheduled: both mean done. */
     suspend fun reminderFired(id: String): AgentReminder = agentJson.decodeFromString(post("/agent/reminders/$id/fired", "{}"))
 

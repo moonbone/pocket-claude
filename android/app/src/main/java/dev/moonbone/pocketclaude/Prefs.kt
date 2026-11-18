@@ -97,6 +97,21 @@ class Prefs(context: Context) {
         get() = prefs.getStringSet("placeFences", null).orEmpty()
         set(value) = prefs.edit { putStringSet("placeFences", value) }
 
+    /** The last geofence events, one line each, newest last: what happened when a place reminder didn't ring. */
+    var placeEvents: String
+        get() = prefs.getString("placeEvents", null).orEmpty()
+        set(value) = prefs.edit { putString("placeEvents", value) }
+
+    /** The day (yyyy-MM-dd) every geofence was last added again from scratch. */
+    var placeFencesRenewed: String
+        get() = prefs.getString("placeFencesRenewed", null).orEmpty()
+        set(value) = prefs.edit { putString("placeFencesRenewed", value) }
+
+    /** How many of [placeEvents]' lines the server has been sent (they're logged there too). */
+    var placeEventsSent: Int
+        get() = prefs.getInt("placeEventsSent", 0)
+        set(value) = prefs.edit { putInt("placeEventsSent", value) }
+
     /** Why the last geofence registration failed (location off, no permission); empty when it worked. */
     var placeFenceError: String
         get() = prefs.getString("placeFenceError", null).orEmpty()
