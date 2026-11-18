@@ -12,11 +12,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddLocationAlt
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -43,6 +46,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import dev.moonbone.pocketclaude.Prefs
+import dev.moonbone.pocketclaude.agent.FoundPlace
 import dev.moonbone.pocketclaude.agent.Place
 import dev.moonbone.pocketclaude.agent.PlaceFences
 import dev.moonbone.pocketclaude.agent.Places
@@ -50,6 +54,16 @@ import kotlinx.coroutines.launch
 
 /** What the place dialog is doing: adding the place the phone is at, or renaming [place]. */
 private data class PlaceEdit(val place: Place?, val name: String)
+
+/** Adding a place by address: what was typed, what the search found, and which one is picked. */
+private data class AddressEdit(
+    val name: String = "",
+    val address: String = "",
+    val found: List<FoundPlace>? = null,
+    val picked: Int = 0,
+    val searching: Boolean = false,
+    val error: String? = null,
+)
 
 /**
  * The owner's places for place reminders: added where the phone is, renamed, deleted, and marked
@@ -68,6 +82,7 @@ fun PlacesSection(places: List<Place>, onPlaces: (List<Place>) -> Unit) {
     val fenceError = remember(resumed, places) { Prefs(context).placeFenceError }
 
     var edit by remember { mutableStateOf<PlaceEdit?>(null) }
+    var byAddress by remember { mutableStateOf<AddressEdit?>(null) }
     var deleting by remember { mutableStateOf<Place?>(null) }
     var locating by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -80,6 +95,8 @@ fun PlacesSection(places: List<Place>, onPlaces: (List<Place>) -> Unit) {
         if (result[Manifest.permission.ACCESS_FINE_LOCATION] == true) edit = PlaceEdit(null, "")
         else error = "Without precise location the phone can't tell where you are."
     }
+    // Asked from the note above, for places added by address: nothing to open afterwards.
+    val askLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { resumed++ }
     // Android 11+ sends this request to the app's location settings, where "Allow all the time" is.
     val askBackground = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { resumed++ }
     fun openAppSettings() = context.startActivity(
@@ -107,10 +124,16 @@ fun PlacesSection(places: List<Place>, onPlaces: (List<Place>) -> Unit) {
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         when {
-            !fine -> Text(
-                "Place reminders need location. Add a place to allow it.",
-                style = MaterialTheme.typography.bodySmall,
-            )
+            !fine -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Place reminders need location.",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = {
+                    askLocation.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                }) { Text("Allow location") }
+            }
             !background -> {
                 Text(
                     "Place reminders won't work yet: to notice you arriving or leaving while the app is closed, " +
@@ -165,6 +188,11 @@ fun PlacesSection(places: List<Place>, onPlaces: (List<Place>) -> Unit) {
                 Spacer(Modifier.width(8.dp))
                 Text(if (locating) "Finding where you are…" else "Add the place I'm at")
             }
+            OutlinedButton(onClick = { error = null; byAddress = AddressEdit() }) {
+                Icon(Icons.Default.Search, null)
+                Spacer(Modifier.width(8.dp))
+                Text("Add by address")
+            }
         }
         error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
     }
@@ -212,6 +240,77 @@ fun PlacesSection(places: List<Place>, onPlaces: (List<Place>) -> Unit) {
                 }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { edit = null }) { Text("Cancel") } },
+        )
+    }
+
+    byAddress?.let { a ->
+        val name = a.name.trim()
+        val problem = nameProblem(name, null)
+        val found = a.found
+        fun search() {
+            val query = a.address.trim()
+            if (query.isEmpty()) return
+            byAddress = a.copy(searching = true, found = null, error = null)
+            scope.launch {
+                byAddress = try {
+                    val results = Places.search(context, query)
+                    byAddress?.copy(searching = false, found = results, picked = 0, error = if (results.isEmpty()) "No place found for that address." else null)
+                } catch (ex: Exception) {
+                    byAddress?.copy(searching = false, error = "Address search failed: ${ex.message ?: ex}")
+                }
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { byAddress = null },
+            title = { Text("Add a place by address") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = a.name,
+                        onValueChange = { byAddress = a.copy(name = it) },
+                        label = { Text("Name, e.g. בית or עבודה") },
+                        singleLine = true,
+                        isError = a.name.isNotEmpty() && problem != null,
+                        supportingText = { if (a.name.isNotEmpty() && problem != null) Text(problem) },
+                        textStyle = contentDirection(MaterialTheme.typography.bodyLarge),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = a.address,
+                            onValueChange = { byAddress = a.copy(address = it, found = null, error = null) },
+                            label = { Text("Address") },
+                            singleLine = true,
+                            textStyle = contentDirection(MaterialTheme.typography.bodyLarge),
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (a.searching) {
+                            CircularProgressIndicator(Modifier.padding(start = 8.dp).size(24.dp))
+                        } else {
+                            IconButton(enabled = a.address.isNotBlank(), onClick = { search() }) { Icon(Icons.Default.Search, "Search") }
+                        }
+                    }
+                    // Several matches: the owner picks the one they meant, since a wrong one would ring in the wrong town.
+                    found?.forEachIndexed { i, f ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().clickable { byAddress = a.copy(picked = i) },
+                        ) {
+                            RadioButton(selected = a.picked == i, onClick = { byAddress = a.copy(picked = i) })
+                            Text(f.label, style = contentDirection(MaterialTheme.typography.bodyMedium))
+                        }
+                    }
+                    a.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = problem == null && !found.isNullOrEmpty(), onClick = {
+                    val f = found?.getOrNull(a.picked) ?: return@TextButton
+                    byAddress = null
+                    save(places + Place(Places.newId(), name, f.lat, f.lng))
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { byAddress = null }) { Text("Cancel") } },
         )
     }
 
