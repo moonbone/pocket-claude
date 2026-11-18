@@ -43,7 +43,10 @@ card with the whole text; you can edit it, approve it or dismiss it, and what
 runs is exactly what you approved: a check outside the model refuses any other
 call. If it isn't clear whether an approved action went out, the card says so
 and asks before a second try. It remembers what you tell it about yourself
-(you can see and delete each entry). Every step is its own sandboxed Claude run
+(you can see and delete each entry). It can remind you by place ("when I get
+close to home", "when I leave work"): the places are saved on the phone, which
+watches for them, and their location never leaves it. Leaving work can also
+bring a short update for the way home. Every step is its own sandboxed Claude run
 with its own tools, and no run has both untrusted text (mail, invitations, web)
 and a way out (send, WebSearch): the lists are in `server/src/agent-tools.js`,
 the design in `docs/agent-design.md`.

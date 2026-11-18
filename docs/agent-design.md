@@ -58,7 +58,8 @@ The plan (planner output), every field validated and clipped by the server:
   "notes": [{ "title": "", "text": "", "taskId": null, "notify": false }],
   "tasks": [{ "title": "", "notes": "", "why": "" }],
   "adopt": ["<inbox proposal id>"],
-  "reminders": [{ "at": "2026-11-15T08:30", "text": "", "taskId": null }],
+  "reminders": [{ "at": "2026-11-15T08:30", "text": "", "taskId": null },
+                { "place": "בית", "on": "arrive", "distanceKm": 1, "text": "", "taskId": null }],
   "work": [{ "type": "research", "taskId": "" }, { "type": "draft_reply", "proposalId": "", "instruction": "" }],
   "actions": [{ "kind": "event", "title": "", "why": "", "taskId": null, "payload": {} }],
   "memory": ["only in a cycle the owner started with a message"],
@@ -67,7 +68,9 @@ The plan (planner output), every field validated and clipped by the server:
 ```
 
 `reminders[].at` is local time (Asia/Jerusalem, `PC_TIMEZONE`); the server
-turns it into an ISO instant. A reminder in the past is dropped.
+turns it into an ISO instant. A reminder in the past is dropped. A reminder by
+place names one of the owner's places (see Places); `arrive` rings within
+`distanceKm` (default 1), `leave` as soon as the owner leaves (300 m).
 
 What the server drops from a plan, whatever the planner wrote:
 
@@ -152,7 +155,8 @@ All under `/pc/api/agent` (the beta app reaches the same routes at
   "feed": [FeedItem],
   "actions": [Action],
   "reminders": [Reminder],
-  "memory": [{ "id": "", "text": "", "at": "" }]
+  "memory": [{ "id": "", "text": "", "at": "" }],
+  "places": [{ "id": "", "name": "" }]
 }
 ```
 
@@ -219,12 +223,30 @@ An action nobody answered for `PC_AGENT_ACTION_EXPIRE_DAYS` (7) days, and an
 **Reminder**
 
 ```json
-{ "id": "", "at": "2026-11-15T06:30:00.000Z", "text": "", "taskId": null, "state": "scheduled" }
+{ "id": "", "at": "2026-11-15T06:30:00.000Z", "text": "", "taskId": null, "state": "scheduled",
+  "place": null }
 ```
 
 `state`: `scheduled` → `fired` (the server adds a `reminder` feed item at `at`)
 or `dismissed`. The phone also sets its own alarm for each scheduled reminder,
 so it rings on time; it must not notify twice for the same `reminderId`.
+
+A reminder by place has `at: null` and
+`"place": { "id": "", "name": "בית", "on": "arrive|leave", "radius": 1000 }`
+(meters). The phone registers a geofence for it, notifies when it is crossed,
+and then reports `POST /agent/reminders/:id/fired`. `reminders` lists time
+reminders first, then those by place.
+
+### Places
+
+The owner's places (home, work…) are kept on the phone, with their
+coordinates, which never leave it. The server knows only `{ id, name }` and
+whether leaving the place should bring an update (`updates`); the planner sees
+only the names. When the phone leaves a place with `updates`, it reports
+`POST /agent/departures`; once a day per place, after `PC_AGENT_DEPARTURE_AFTER`
+(15:00 local, so lunch doesn't count) and while the agent is on, that starts a
+cycle (kind `departure`) whose `brief` is an update for the way: feed kind
+`brief`, title `בדרך מ<place>`.
 
 ### Other routes
 
@@ -237,10 +259,13 @@ so it rings on time; it must not notify twice for the same `reminderId`.
 | `POST /agent/actions/:id/approve` | optional `{ "subject": "", "body": "" }` for `email`, `{ "body": "" }` for `email_reply`: the owner's edit, which replaces the payload's text before execution; `{ "confirmRetry": true }` for an action with `needsCheck` | `202 Action` (`running`); `409` if not `pending`/`failed`, or if it has `needsCheck` and the body has no `confirmRetry`; `429` when the day's cap is reached |
 | `POST /agent/actions/:id/dismiss` | none | `200 Action` (`dismissed`); `409` if not `pending`/`failed` |
 | `DELETE /agent/reminders/:id` | | `204` |
+| `POST /agent/reminders/:id/fired` | none | `200 Reminder` (`fired`); `404`; `409` if not `scheduled` |
+| `PUT /agent/places` | `{ "places": [{ "id": "", "name": "", "updates": false }] }`, at most 20; ids `[A-Za-z0-9_-]{1,40}`, names 1–40 chars and unique | `200 { "places": [...] }`; replaces the list |
+| `POST /agent/departures` | `{ "placeId": "" }` | `202 { "run": Run }`, or `200 { "run": null }` when not due; `404` unknown place; `409` a place without `updates` |
 | `DELETE /agent/memory/:id` | | `204` |
 | `PATCH /agent/settings` | `{ "enabled": true }` | `200 { "enabled": true }` |
 
-**Run**: `{ "id": "", "kind": "slot|manual|message", "status": "running|done|error", "created": "", "finished": null, "error": null, "summary": "one line: what this cycle did" }`
+**Run**: `{ "id": "", "kind": "slot|manual|message|departure", "status": "running|done|error", "created": "", "finished": null, "error": null, "summary": "one line: what this cycle did" }`
 
 When `enabled` is false no slot cycle runs and "run now" answers `409`; a
 message from the owner still gets a cycle (they asked), and approvals still
