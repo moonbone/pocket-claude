@@ -82,6 +82,26 @@ class Prefs(context: Context) {
         get() = prefs.getStringSet("agentAlarms", null).orEmpty()
         set(value) = prefs.edit { putStringSet("agentAlarms", value) }
 
+    /** The owner's places as JSON ([dev.moonbone.pocketclaude.agent.Places]); their coordinates never leave the phone. */
+    var places: String
+        get() = prefs.getString("places", null).orEmpty()
+        set(value) = prefs.edit { putString("places", value) }
+
+    /** The scheduled place reminders at the last sync, as JSON, so a crossing can ring one offline and after a reboot. */
+    var placeReminders: String
+        get() = prefs.getString("placeReminders", null).orEmpty()
+        set(value) = prefs.edit { putString("placeReminders", value) }
+
+    /** Geofences registered with Play services, as "id|signature", so only what changed is added or removed. */
+    var placeFences: Set<String>
+        get() = prefs.getStringSet("placeFences", null).orEmpty()
+        set(value) = prefs.edit { putStringSet("placeFences", value) }
+
+    /** Why the last geofence registration failed (location off, no permission); empty when it worked. */
+    var placeFenceError: String
+        get() = prefs.getString("placeFenceError", null).orEmpty()
+        set(value) = prefs.edit { putString("placeFenceError", value) }
+
     /** Read replies aloud. Off for now: replies are shown as text only. */
     var speakReplies: Boolean
         get() = prefs.getBoolean("speakReplies", false)

@@ -29,9 +29,11 @@ data class AgentState(
     val feed: List<FeedItem> = emptyList(),
     /** pending, running and failed ones (a failed one stays until dismissed or it expires), oldest first. */
     val actions: List<AgentAction> = emptyList(),
-    /** scheduled ones, soonest first. */
+    /** scheduled ones: time ones soonest first, then place ones. */
     val reminders: List<AgentReminder> = emptyList(),
     val memory: List<MemoryEntry> = emptyList(),
+    /** The places the phone last sent; null from a server that doesn't know places. */
+    val places: List<PlaceRef>? = null,
 )
 
 @Serializable
@@ -80,12 +82,37 @@ data class AgentAction(
 @Serializable
 data class AgentReminder(
     val id: String = "",
-    /** ISO instant. */
+    /** ISO instant; null for a place reminder. */
     val at: String? = null,
     val text: String = "",
     val taskId: String? = null,
     val state: String = "scheduled",
+    /** Set for a reminder that rings on arriving at or leaving a place instead of at a time. */
+    val place: ReminderPlace? = null,
 )
+
+@Serializable
+data class ReminderPlace(
+    val id: String = "",
+    val name: String = "",
+    /** arrive or leave. */
+    val on: String = "arrive",
+    /** Meters; 0 when the server left it out (the phone then uses the server's default). */
+    val radius: Int = 0,
+) {
+    val leave get() = on == "leave"
+    val meters get() = (if (radius > 0) radius else if (leave) 300 else 1000).coerceIn(100, 20_000)
+}
+
+/**
+ * What the server knows of a place: its id and name, never where it is. [updates] is "update me
+ * when I leave"; null when the server didn't say.
+ */
+@Serializable
+data class PlaceRef(val id: String = "", val name: String = "", val updates: Boolean? = null)
+
+@Serializable
+data class DepartureResult(val run: AgentRun? = null)
 
 @Serializable
 data class MemoryEntry(val id: String = "", val text: String = "", val at: String? = null)

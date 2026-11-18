@@ -13,6 +13,14 @@
         android:name="android.permission.SCHEDULE_EXACT_ALARM"
         android:maxSdkVersion="32" />
 
+    <!-- Place reminders: geofences around the owner's places, which ring with the app closed
+         only with background location ("Allow all the time"). Coarse is asked for with fine,
+         as Android 12+ requires. Boot: geofences are gone after a reboot. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
     <!-- Package visibility: the speech recognizer and TTS engines we bind to. -->
     <queries>
         <intent>
@@ -108,6 +116,21 @@
         <receiver
             android:name=".agent.ReminderReceiver"
             android:exported="false" />
+
+        <!-- A place reminder's or a departure's geofence was crossed. -->
+        <receiver
+            android:name=".agent.PlaceFenceReceiver"
+            android:exported="false" />
+
+        <!-- Registers the geofences again after a reboot or an app update. -->
+        <receiver
+            android:name=".agent.PlaceBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- The watch app asks here for the server URL and token, starts and stops meeting recordings, and hands over agent runs to wait for. -->
         <service

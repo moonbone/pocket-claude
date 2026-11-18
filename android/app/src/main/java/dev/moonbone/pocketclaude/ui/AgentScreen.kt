@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Mail
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -84,7 +85,11 @@ import dev.moonbone.pocketclaude.agent.AgentState
 import dev.moonbone.pocketclaude.agent.ApproveEdit
 import dev.moonbone.pocketclaude.agent.FeedItem
 import dev.moonbone.pocketclaude.agent.MemoryEntry
+import dev.moonbone.pocketclaude.agent.Place
+import dev.moonbone.pocketclaude.agent.PlaceFences
+import dev.moonbone.pocketclaude.agent.Places
 import dev.moonbone.pocketclaude.agent.ReminderAlarms
+import dev.moonbone.pocketclaude.agent.ReminderPlace
 import dev.moonbone.pocketclaude.agent.calendarSpan
 import dev.moonbone.pocketclaude.agent.calendarTime
 import dev.moonbone.pocketclaude.agent.localTime
@@ -138,6 +143,8 @@ fun AgentScreen(onOpenTask: (String) -> Unit) {
     var starting by remember { mutableStateOf(false) }
     var toggling by remember { mutableStateOf(false) }
     var showMemory by rememberSaveable { mutableStateOf(false) }
+    var showPlaces by rememberSaveable { mutableStateOf(false) }
+    var places by remember { mutableStateOf(Places.load(context)) }
     // Actions, reminders and memory entries with a request on its way: their buttons are off meanwhile.
     val busy = remember { mutableStateListOf<String>() }
     val actionErrors = remember { mutableStateMapOf<String, String>() }
@@ -163,6 +170,7 @@ fun AgentScreen(onOpenTask: (String) -> Unit) {
             noAgent = false
             error = null
             ReminderAlarms.sync(context, s.reminders)
+            PlaceFences.sync(context, s.reminders, Places.load(context))
             // Seen on screen, so the sync worker doesn't notify it later.
             if (AgentNotifier.screenVisible) prefs.agentSeq = maxOf(prefs.agentSeq, s.seq)
         } catch (e: ApiException) {
@@ -396,9 +404,16 @@ fun AgentScreen(onOpenTask: (String) -> Unit) {
             if (s.reminders.isNotEmpty()) {
                 item(key = "reminders-title") { Text("Reminders", style = MaterialTheme.typography.titleMedium) }
                 items(s.reminders, key = { "reminder-${it.id}" }) { r ->
-                    ReminderRow(r, busy = r.id in busy, onDelete = { deleteReminder(r) })
+                    ReminderRow(r, places, busy = r.id in busy, onDelete = { deleteReminder(r) })
                 }
             }
+
+            item(key = "places-title") {
+                TextButton(onClick = { showPlaces = !showPlaces }) {
+                    Text(if (showPlaces) "Hide places" else "Places for reminders (${places.size})")
+                }
+            }
+            if (showPlaces) item(key = "places") { PlacesSection(places, onPlaces = { places = it }) }
 
             item(key = "memory-title") {
                 TextButton(onClick = { showMemory = !showMemory }) {
@@ -472,7 +487,7 @@ fun AgentScreen(onOpenTask: (String) -> Unit) {
 }
 
 /** Hebrew paragraphs right to left, English ones left to right, each by its own first letter. */
-private fun contentDirection(style: TextStyle) = style.copy(textDirection = TextDirection.Content)
+internal fun contentDirection(style: TextStyle) = style.copy(textDirection = TextDirection.Content)
 
 @Composable
 private fun StatusHeader(
@@ -744,15 +759,32 @@ private fun ActionCard(
 }
 
 @Composable
-private fun ReminderRow(r: AgentReminder, busy: Boolean, onDelete: () -> Unit) {
+private fun ReminderRow(r: AgentReminder, places: List<Place>, busy: Boolean, onDelete: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Icon(Icons.Default.Alarm, null, Modifier.size(18.dp))
+        Icon(if (r.place != null) Icons.Default.Place else Icons.Default.Alarm, null, Modifier.size(18.dp))
         Column(Modifier.weight(1f)) {
-            Text(localTime(r.at), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            val place = r.place
+            if (place == null) {
+                Text(localTime(r.at), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            } else {
+                Text(placeWhen(place), style = contentDirection(MaterialTheme.typography.labelMedium), color = MaterialTheme.colorScheme.primary)
+                // Its geofence needs the coordinates, which only the phone has.
+                if (places.none { it.id == place.id }) {
+                    Text("Place not on this phone", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                }
+            }
             SelectionContainer { Text(r.text, style = contentDirection(MaterialTheme.typography.bodyMedium), modifier = Modifier.fillMaxWidth()) }
         }
         IconButton(enabled = !busy, onClick = onDelete) { Icon(Icons.Default.Delete, "Delete reminder") }
     }
+}
+
+/** "When you get within 1 km of בית", "When you leave עבודה". */
+private fun placeWhen(p: ReminderPlace): String {
+    if (p.leave) return "When you leave ${p.name}"
+    val m = p.meters
+    val distance = if (m >= 1000) "${if (m % 1000 == 0) (m / 1000).toString() else "%.1f".format(m / 1000.0)} km" else "$m m"
+    return "When you get within $distance of ${p.name}"
 }
 
 @Composable

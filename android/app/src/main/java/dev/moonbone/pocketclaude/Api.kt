@@ -24,6 +24,9 @@ import dev.moonbone.pocketclaude.agent.AgentRun
 import dev.moonbone.pocketclaude.agent.AgentSettings
 import dev.moonbone.pocketclaude.agent.AgentRunWorker
 import dev.moonbone.pocketclaude.agent.AgentState
+import dev.moonbone.pocketclaude.agent.AgentReminder
+import dev.moonbone.pocketclaude.agent.DepartureResult
+import dev.moonbone.pocketclaude.agent.PlaceRef
 import dev.moonbone.pocketclaude.agent.ApproveEdit
 import java.io.File
 import java.io.IOException
@@ -167,6 +170,12 @@ private data class ScreenRequest(val app: String, val text: String, val image: S
 
 @Serializable
 private data class ScreenId(val id: String)
+
+@Serializable
+private data class PlacesRequest(val places: List<PlaceRef>)
+
+@Serializable
+private data class DepartureRequest(val placeId: String)
 
 class ApiException(val code: Int, message: String) : IOException(message)
 
@@ -420,6 +429,19 @@ class Api(context: Context) {
     suspend fun deleteAgentReminder(id: String) {
         withContext(Dispatchers.IO) { call(request(url("/agent/reminders/$id")).delete().build()) }
     }
+
+    /** Replaces the server's list of places: ids, names and "update me when I leave", never coordinates. */
+    suspend fun putAgentPlaces(places: List<PlaceRef>) {
+        val body = agentJson.encodeToString(PlacesRequest.serializer(), PlacesRequest(places))
+        withContext(Dispatchers.IO) { call(request(url("/agent/places")).put(body.toRequestBody(JSON_TYPE)).build()) }
+    }
+
+    /** The phone rang a place reminder. 404 unknown, 409 no longer scheduled: both mean done. */
+    suspend fun reminderFired(id: String): AgentReminder = agentJson.decodeFromString(post("/agent/reminders/$id/fired", "{}"))
+
+    /** The phone left [placeId]: the run that writes the "on the way" update, or null when it isn't due. */
+    suspend fun departure(placeId: String): AgentRun? =
+        agentJson.decodeFromString<DepartureResult>(post("/agent/departures", agentJson.encodeToString(DepartureRequest.serializer(), DepartureRequest(placeId)))).run
 
     suspend fun deleteAgentMemory(id: String) {
         withContext(Dispatchers.IO) { call(request(url("/agent/memory/$id")).delete().build()) }

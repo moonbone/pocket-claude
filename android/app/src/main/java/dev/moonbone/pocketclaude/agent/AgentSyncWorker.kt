@@ -20,7 +20,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Every 15 minutes, asks the agent what's new since the last seq the phone saw, notifies what it
- * flagged, and sets the reminders' alarms. At night only reminders notify; the rest is held (the
+ * flagged, and sets the reminders' alarms and geofences. At night only reminders notify; the rest is held (the
  * stored seq stays) and comes with the first sync of the morning.
  */
 class AgentSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
@@ -43,6 +43,7 @@ class AgentSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
             val prefs = Prefs(context)
             if (!prefs.agentNotifications) {
                 ReminderAlarms.sync(context, emptyList())
+                PlaceFences.sync(context, emptyList(), emptyList())
                 return@withLock
             }
             val state = try {
@@ -52,6 +53,7 @@ class AgentSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                 return@withLock
             }
             ReminderAlarms.sync(context, state.reminders)
+            syncPlaces(context, state)
 
             // Read after the request: the screen may have moved it on meanwhile.
             val seen = prefs.agentSeq
@@ -78,6 +80,25 @@ class AgentSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
             }
             if (!AgentNotifier.screenVisible) AgentNotifier.items(context, fresh.filter { it.kind != "reminder" && !answered(it) })
             prefs.agentSeq = maxOf(prefs.agentSeq, state.seq)
+        }
+
+        /**
+         * The phone's places are the real list: if the server's differs (a change made offline,
+         * or a failed request) it gets the phone's again. Then the geofences follow the reminders.
+         */
+        private suspend fun syncPlaces(context: Context, state: AgentState) {
+            val places = Places.load(context)
+            val server = state.places
+            // A phone with no places at all is a fresh install or cleared data, not the owner
+            // deleting them (that is sent at once, by Places.update): it must not wipe the server's.
+            if (server != null && places.isNotEmpty() && !Places.sameAsServer(places, server)) {
+                try {
+                    Api(context).putAgentPlaces(Places.refs(places))
+                } catch (e: IOException) {
+                    // Offline or refused: the next sync tries again.
+                }
+            }
+            PlaceFences.sync(context, state.reminders, places)
         }
 
         /** Idempotent: called on every app start, keeps the existing schedule. */
