@@ -56,8 +56,12 @@ import kotlinx.coroutines.launch
 /** What the place dialog is doing: adding the place the phone is at, or renaming [place]. */
 private data class PlaceEdit(val place: Place?, val name: String)
 
-/** Adding a place by address: what was typed, what the search found, and which one is picked. */
+/**
+ * Adding a place by address, or editing [place] (its name, and where it is: by address or where
+ * the phone is now): what was typed, what was found, and which one is picked.
+ */
 private data class AddressEdit(
+    val place: Place? = null,
     val name: String = "",
     val address: String = "",
     val found: List<FoundPlace>? = null,
@@ -158,9 +162,9 @@ fun PlacesSection(places: List<Place>, onPlaces: (List<Place>) -> Unit) {
 
         for (p in places) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).clickable { edit = PlaceEdit(p, p.name) }) {
+                Column(Modifier.weight(1f).clickable { error = null; byAddress = AddressEdit(place = p, name = p.name) }) {
                     Text(p.name, style = contentDirection(MaterialTheme.typography.bodyLarge))
-                    Text("Tap to rename", style = MaterialTheme.typography.labelSmall)
+                    Text("Tap to edit", style = MaterialTheme.typography.labelSmall)
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Switch(
@@ -262,8 +266,24 @@ fun PlacesSection(places: List<Place>, onPlaces: (List<Place>) -> Unit) {
 
     byAddress?.let { a ->
         val name = a.name.trim()
-        val problem = nameProblem(name, null)
+        val problem = nameProblem(name, a.place)
         val found = a.found
+        val editing = a.place
+        fun useHere() {
+            byAddress = a.copy(searching = true, found = null, error = null)
+            scope.launch {
+                val here = try {
+                    Places.currentLocation(context)
+                } catch (ex: Exception) {
+                    null
+                }
+                byAddress = if (here == null) {
+                    byAddress?.copy(searching = false, error = "Couldn't get your location. Check that location is on and allowed, and try again.")
+                } else {
+                    byAddress?.copy(searching = false, picked = 0, found = listOf(FoundPlace("Where you are now (within ${here.accuracy.toInt()} m)", here.latitude, here.longitude)))
+                }
+            }
+        }
         fun search() {
             val query = a.address.trim()
             if (query.isEmpty()) return
@@ -279,7 +299,7 @@ fun PlacesSection(places: List<Place>, onPlaces: (List<Place>) -> Unit) {
         }
         AlertDialog(
             onDismissRequest = { byAddress = null },
-            title = { Text("Add a place by address") },
+            title = { Text(if (editing == null) "Add a place by address" else "Edit ${editing.name}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -317,14 +337,28 @@ fun PlacesSection(places: List<Place>, onPlaces: (List<Place>) -> Unit) {
                             Text(f.label, style = contentDirection(MaterialTheme.typography.bodyMedium))
                         }
                     }
+                    if (editing != null && found == null && !a.searching) {
+                        Text("Search an address, or use where you are now, to move it. Otherwise only the name changes.", style = MaterialTheme.typography.bodySmall)
+                    }
+                    TextButton(enabled = !a.searching, onClick = {
+                        if (Places.hasFine(context)) useHere()
+                        else askLocation.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                    }) { Text("Use where I am now") }
                     a.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
                 }
             },
             confirmButton = {
-                TextButton(enabled = problem == null && !found.isNullOrEmpty(), onClick = {
-                    val f = found?.getOrNull(a.picked) ?: return@TextButton
+                // Editing: saving without a new location keeps where it was (a rename).
+                val canSave = problem == null && !a.searching && (!found.isNullOrEmpty() || editing != null)
+                TextButton(enabled = canSave, onClick = {
+                    val f = found?.getOrNull(a.picked)
                     byAddress = null
-                    save(places + Place(Places.newId(), name, f.lat, f.lng))
+                    if (editing == null) {
+                        if (f != null) save(places + Place(Places.newId(), name, f.lat, f.lng))
+                    } else {
+                        // Same id: the server's reminders for it stay; a new location moves its fences.
+                        save(places.map { if (it.id == editing.id) it.copy(name = name, lat = f?.lat ?: it.lat, lng = f?.lng ?: it.lng) else it })
+                    }
                 }) { Text("Save") }
             },
             dismissButton = { TextButton(onClick = { byAddress = null }) { Text("Cancel") } },
