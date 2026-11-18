@@ -291,7 +291,7 @@ fun PlacesSection(places: List<Place>, onPlaces: (List<Place>) -> Unit) {
             scope.launch {
                 byAddress = try {
                     val results = Places.search(context, query)
-                    byAddress?.copy(searching = false, found = results, picked = 0, error = if (results.isEmpty()) "No place found for that address." else null)
+                    byAddress?.copy(searching = false, found = results, picked = results.indexOfFirst { it.precise }.coerceAtLeast(0), error = if (results.isEmpty()) "No place found for that address." else null)
                 } catch (ex: Exception) {
                     byAddress?.copy(searching = false, error = "Address search failed: ${ex.message ?: ex}")
                 }
@@ -328,14 +328,21 @@ fun PlacesSection(places: List<Place>, onPlaces: (List<Place>) -> Unit) {
                         }
                     }
                     // Several matches: the owner picks the one they meant, since a wrong one would ring in the wrong town.
+                    // A town-only match can't be picked: its fence would sit at the town's center.
                     found?.forEachIndexed { i, f ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth().clickable { byAddress = a.copy(picked = i) },
+                            modifier = Modifier.fillMaxWidth().clickable(enabled = f.precise) { byAddress = a.copy(picked = i) },
                         ) {
-                            RadioButton(selected = a.picked == i, onClick = { byAddress = a.copy(picked = i) })
-                            Text(f.label, style = contentDirection(MaterialTheme.typography.bodyMedium))
+                            RadioButton(selected = a.picked == i, enabled = f.precise, onClick = { byAddress = a.copy(picked = i) })
+                            Column {
+                                Text(f.label, style = contentDirection(MaterialTheme.typography.bodyMedium))
+                                if (!f.precise) Text("Only the town was found, not the address.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                            }
                         }
+                    }
+                    if (found != null && found.none { it.precise }) {
+                        Text("Try the address another way, or paste coordinates from Google Maps (long-press the spot, copy the numbers).", style = MaterialTheme.typography.bodySmall)
                     }
                     if (editing != null && found == null && !a.searching) {
                         Text("Search an address, or use where you are now, to move it. Otherwise only the name changes.", style = MaterialTheme.typography.bodySmall)
@@ -349,9 +356,9 @@ fun PlacesSection(places: List<Place>, onPlaces: (List<Place>) -> Unit) {
             },
             confirmButton = {
                 // Editing: saving without a new location keeps where it was (a rename).
-                val canSave = problem == null && !a.searching && (!found.isNullOrEmpty() || editing != null)
+                val canSave = problem == null && !a.searching && (found.orEmpty().any { it.precise } || editing != null)
                 TextButton(enabled = canSave, onClick = {
-                    val f = found?.getOrNull(a.picked)
+                    val f = found?.getOrNull(a.picked)?.takeIf { it.precise }
                     byAddress = null
                     if (editing == null) {
                         if (f != null) save(places + Place(Places.newId(), name, f.lat, f.lng))
