@@ -298,6 +298,11 @@ function plannerPrompt(c) {
     '- An event_update must name an event from the calendar below that is marked "canChange": true',
     '  (the owner\'s own, with no guests), and only the keys that change.',
     '- Reminders are for a specific moment the owner should act; local time, in the future.',
+    '- A reminder can be by place instead of time: {"place": "<a name from PLACES>", "on": "arrive|leave",',
+    '  "distanceKm": 1, "text": "..."}. "arrive" rings when the owner gets within distanceKm of the place',
+    '  (1 unless they said another distance); "leave" rings as soon as they leave it, so they can do',
+    '  it on the way. It rings once. Only places in PLACES: for any other place, tell the owner in',
+    '  "reply" to add it in the app (Assistant, Places) and ask again.',
     c.messages.length
       ? [
         '- The owner wrote to you (OWNER MESSAGES): answer it in "reply", and do what they asked within the plan.',
@@ -309,16 +314,18 @@ function plannerPrompt(c) {
     c.memoryAllowed
       ? '- "memory": facts or preferences the owner told you in their message that you will need later (short, one per entry). Empty if none. Copy an address, a phone number or a link exactly as the owner wrote it: the server drops an entry with one that is not in their message.'
       : '- "memory" must be empty this time (memory is only written when the owner writes to you).',
-    c.briefAllowed
-      ? '- "brief": this is the first cycle of the day: write the morning brief (the day\'s events, what is due, the two or three things that matter most), short.'
-      : '- "brief" is null this time.',
+    c.departure
+      ? `- "brief": the owner has just left ${JSON.stringify(c.departure.place)} and is on the way. Write a short update for the way: errands from the tasks that can be done on the way, what is ahead this evening and tomorrow morning, what is due, anything waiting for their approval. Short enough to read at a red light.`
+      : c.briefAllowed
+        ? '- "brief": this is the first cycle of the day: write the morning brief (the day\'s events, what is due, the two or three things that matter most), short.'
+        : '- "brief" is null this time.',
     '',
     UNTRUSTED,
     '',
     'Reply with ONLY a JSON object, no code fence, in this shape:',
     '{"brief": null, "notes": [{"title": "...", "text": "...", "taskId": null, "notify": false}],',
     ' "tasks": [{"title": "...", "notes": "...", "why": "..."}], "adopt": ["<proposal id>"],',
-    ' "reminders": [{"at": "YYYY-MM-DDTHH:MM", "text": "...", "taskId": null}],',
+    ' "reminders": [{"at": "YYYY-MM-DDTHH:MM", "text": "...", "taskId": null}, {"place": "...", "on": "arrive", "distanceKm": 1, "text": "...", "taskId": null}],',
     ' "work": [{"type": "research", "taskId": "..."}, {"type": "draft_reply", "proposalId": "...", "instruction": "..."}],',
     ' "actions": [{"kind": "email|event|event_update", "title": "...", "why": "...", "taskId": null, "payload": {}}],',
     ' "memory": [], "reply": null}',
@@ -345,6 +352,8 @@ function plannerPrompt(c) {
     ...json(c.memory),
     '--- WAITING FOR APPROVAL ---',
     ...json(c.actions),
+    '--- PLACES ---',
+    ...json(c.places || []),
     '--- REMINDERS SET ---',
     ...json(c.reminders),
     '--- RECENT FEED (oldest first; an owner item with "via": "voice" was spoken; with "quickHelperOnly": true it went to the quick voice helper alone, and a reply with "via": "quick" is what that helper answered and did) ---',
@@ -354,6 +363,13 @@ function plannerPrompt(c) {
     '--- END ---',
   ].join('\n');
 }
+
+// Reminders by place, in meters. Arriving: a kilometer gives time to stop on
+// the way. Leaving: the smallest fence that doesn't ring while still inside.
+const PLACE_ON = new Set(['arrive', 'leave']);
+const DEFAULT_RADIUS = { arrive: 1000, leave: 300 };
+const MIN_RADIUS = 200;
+const MAX_RADIUS = 20000;
 
 // An all-day event longer than this is more likely a mistake than a plan.
 const MAX_ALL_DAY_SPAN = 31;
@@ -451,12 +467,27 @@ function parsePlan(raw, ctx) {
   const adopt = [...new Set(array(parsed.adopt).filter((id) => typeof id === 'string' && ctx.proposals.has(id)))]
     .slice(0, limits.tasks);
 
+  // By time: in the past, or more than a year away, dropped. By place: only
+  // one of the owner's places (ctx.places), matched by name.
+  const placeByName = new Map((ctx.places || []).map((pl) => [pl.name.toLowerCase(), pl]));
   const reminders = array(parsed.reminders)
-    .map((r) => ({ at: parseLocal(r?.at), text: line(r?.text, 300), taskId: taskId(r?.taskId) }))
-    // In the past, or more than a year away: dropped.
-    .filter((r) => r.at && r.text && r.at > now && r.at - now < 366 * 86400000)
-    .slice(0, limits.reminders)
-    .map((r) => ({ ...r, at: r.at.toISOString() }));
+    .map((r) => {
+      const common = { text: line(r?.text, 300), taskId: taskId(r?.taskId) };
+      if (r?.place !== undefined && r?.place !== null) {
+        const pl = placeByName.get(line(r.place, 40).toLowerCase());
+        if (!pl || !PLACE_ON.has(r.on)) return null;
+        const km = Number(r.distanceKm);
+        const radius = r.on === 'arrive' && Number.isFinite(km) && km > 0
+          ? Math.round(Math.min(Math.max(km * 1000, MIN_RADIUS), MAX_RADIUS))
+          : DEFAULT_RADIUS[r.on];
+        return { ...common, at: null, place: { id: pl.id, name: pl.name, on: r.on, radius } };
+      }
+      const at = parseLocal(r?.at);
+      if (!at || at <= now || at - now >= 366 * 86400000) return null;
+      return { ...common, at: at.toISOString() };
+    })
+    .filter((r) => r && r.text)
+    .slice(0, limits.reminders);
 
   const seenWork = new Set();
   const work = array(parsed.work)

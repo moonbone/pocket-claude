@@ -36,6 +36,12 @@ const LIMITS = {
 };
 // Approvals executed per local day; the next one is answered 429.
 const MAX_EXECUTED_PER_DAY = envInt('PC_AGENT_MAX_EXECUTED_PER_DAY', 10);
+// The update on leaving a place: once a day per place, and not before this
+// local time, so going out for lunch doesn't count as leaving work.
+const DEPARTURE_AFTER = (process.env.PC_AGENT_DEPARTURE_AFTER || '15:00').split(':').map(Number);
+// A departure older than this when its cycle starts is no longer "on the way".
+const DEPARTURE_FRESH_MS = 30 * 60000;
+const MAX_PLACES = 20;
 const MAX_MEMORY = envInt('PC_AGENT_MAX_MEMORY', 40);
 // Reminders waiting to fire, all together: each is a timer here and an alarm on the phone.
 const MAX_SCHEDULED = envInt('PC_AGENT_MAX_SCHEDULED_REMINDERS', 50);
@@ -139,7 +145,11 @@ const publicAction = (a) => ({
   // A failed action that may have gone out after all (agent-actions.js).
   needsCheck: a.needsCheck === true,
 });
-const publicReminder = (r) => ({ id: r.id, at: r.at, text: r.text, taskId: r.taskId, state: r.state });
+const publicReminder = (r) => ({ id: r.id, at: r.at || null, text: r.text, taskId: r.taskId, state: r.state, place: r.place || null });
+
+// Time reminders first, soonest first; then reminders by place, oldest first.
+const byWhen = (a, b) => (a.at && b.at ? a.at.localeCompare(b.at) : a.at ? -1 : b.at ? 1 : a.created.localeCompare(b.created));
+const scheduledReminders = () => reminders.list().filter((r) => r.state === 'scheduled').sort(byWhen);
 const publicRun = (r) => ({
   id: r.id, kind: r.kind, status: r.status, created: r.created, finished: r.finished, error: r.error, summary: r.summary,
 });
@@ -163,7 +173,7 @@ function prune() {
     }
   }
   for (const r of reminders.list()) {
-    if (r.state !== 'scheduled' && Date.parse(r.at) < cutoff) reminders.remove(r.id);
+    if (r.state !== 'scheduled' && Date.parse(r.firedAt || r.updated || r.created) < cutoff) reminders.remove(r.id);
   }
 }
 
@@ -177,11 +187,22 @@ function fireReminder(id) {
   if (!r || r.state !== 'scheduled') return;
   reminders.update(id, { state: 'fired', firedAt: new Date().toISOString() });
   addFeed({ kind: 'reminder', text: r.text, taskId: r.taskId, reminderId: id, notify: true });
-  log.info(`agent reminder fired id=${id}`, `at=${r.at}`);
+  log.info(`agent reminder fired id=${id}`, r.place ? `place=${r.place.id} on=${r.place.on}` : `at=${r.at}`);
+}
+
+// A reminder by place is fired by the phone, which alone knows where the
+// place is and where the owner is. It has notified already; this records it.
+function placeReminderFired(id) {
+  const r = reminders.get(id);
+  if (!r) return { error: 'no such reminder', code: 404 };
+  if (r.state !== 'scheduled') return { error: `the reminder is ${r.state}`, code: 409 };
+  fireReminder(id);
+  return { reminder: publicReminder(reminders.get(id)) };
 }
 
 // Overdue ones (the server was down at their time) fire now.
 function scheduleReminder(r) {
+  if (!r.at) return;
   clearTimeout(timers.get(r.id));
   const delay = Date.parse(r.at) - Date.now();
   if (delay <= 0) return fireReminder(r.id);
@@ -282,11 +303,13 @@ async function draftReply(run, proposal, instruction) {
 // Carries out a validated plan. Every step checks again what the parser can't
 // know: duplicates of open tasks and pending actions, and the caps across the
 // planner's actions and the drafts.
-async function applyPlan(run, plan, { open, proposals }) {
+async function applyPlan(run, plan, { open, proposals, departure }) {
   const done = { notes: 0, tasks: 0, reminders: 0, memory: 0, actions: 0, research: 0, drafts: 0 };
 
   if (plan.reply) addFeed({ kind: 'reply', text: plan.reply, notify: true });
-  if (plan.brief) {
+  if (plan.brief && departure) {
+    addFeed({ kind: 'brief', title: `בדרך מ${departure.name}`, text: plan.brief, notify: true });
+  } else if (plan.brief) {
     addFeed({ kind: 'brief', title: 'סיכום הבוקר', text: plan.brief, notify: true });
     state.update(STATE, { briefDate: prompts.localDate(new Date()) });
   }
@@ -335,12 +358,14 @@ async function applyPlan(run, plan, { open, proposals }) {
 
   const scheduled = reminders.list().filter((r) => r.state === 'scheduled');
   for (const r of plan.reminders) {
-    if (scheduled.some((s) => s.at === r.at && s.text === r.text)) continue;
+    const same = (s) => s.text === r.text && (r.place ? s.place?.id === r.place.id && s.place?.on === r.place.on : s.at === r.at);
+    if (scheduled.some(same)) continue;
     if (scheduled.length >= MAX_SCHEDULED) {
       log.error(`agent reminder skipped run=${run.id}: ${MAX_SCHEDULED} are already waiting`);
       break;
     }
     const reminder = reminders.create({ ...r, state: 'scheduled' });
+    if (r.place) log.info(`agent reminder by place id=${reminder.id}`, `place=${r.place.id}`, `on=${r.place.on}`, `radius=${r.place.radius}`);
     scheduled.push(reminder);
     scheduleReminder(reminder);
     done.reminders++;
@@ -393,6 +418,11 @@ async function runCycle(run) {
   // One that arrives while it runs waits for the queued cycle.
   const messages = message ? sortedFeed().filter(unanswered) : [];
   const answeredUpTo = messages.length ? messages[messages.length - 1].seq : null;
+  // Taken by whichever cycle runs next, so one queued behind a message still
+  // writes it; dropped when it waited too long to be "on the way".
+  const pending = getState().departure;
+  if (pending) state.update(STATE, { departure: null });
+  const departure = pending && Date.now() - Date.parse(pending.at) < DEPARTURE_FRESH_MS ? pending : null;
   try {
     prune();
     const [taskList, proposalList, digest] = await Promise.all([backend.listTasks(), backend.listProposals(), observe(run.id)]);
@@ -411,6 +441,8 @@ async function runCycle(run) {
     const prompt = prompts.plannerPrompt({
       limits: LIMITS,
       briefAllowed: brief,
+      departure: departure ? { place: departure.name } : null,
+      places: places().map((pl) => pl.name),
       memoryAllowed: message,
       tasks: open.map((t) => ({
         id: t.id,
@@ -429,8 +461,13 @@ async function runCycle(run) {
       })),
       memory: memory.list().reverse().map((m) => m.text),
       actions: pendingNow.map(actionSummary),
-      reminders: reminders.list().filter((r) => r.state === 'scheduled').sort((a, b) => a.at.localeCompare(b.at))
-        .map((r) => ({ at: prompts.localStamp(new Date(r.at)), text: r.text, taskId: r.taskId || undefined })),
+      reminders: scheduledReminders().map((r) => ({
+        ...(r.place
+          ? { place: r.place.name, on: r.place.on, distanceKm: r.place.on === 'arrive' ? r.place.radius / 1000 : undefined }
+          : { at: prompts.localStamp(new Date(r.at)) }),
+        text: r.text,
+        taskId: r.taskId || undefined,
+      })),
       feed: sortedFeed().filter((i) => !unanswered(i)).slice(-PROMPT_FEED)
         .map((i) => ({ at: prompts.localStamp(new Date(i.at)), kind: i.kind, via: i.via || undefined, quickHelperOnly: i.handled === 'quick' || undefined, title: i.title || undefined, text: clip(i.text, 300) })),
       messages: messages.map((m) => ({
@@ -457,7 +494,8 @@ async function runCycle(run) {
           ...memory.list().flatMap((m) => prompts.addressesIn(m.text)),
         ]),
         ownerText: messages.map((m) => m.text).join('\n'),
-        briefAllowed: brief,
+        briefAllowed: brief || Boolean(departure),
+        places: places(),
         memoryAllowed: message,
         message,
         limits: LIMITS,
@@ -473,9 +511,9 @@ async function runCycle(run) {
     }));
     if (message && !plan.reply) log.error(`agent plan run=${run.id} has no reply to the owner`);
 
-    const done = await applyPlan(run, plan, { open, proposals });
+    const done = await applyPlan(run, plan, { open, proposals, departure });
     const summary = [
-      plan.brief && 'brief',
+      plan.brief && (departure ? 'departure' : 'brief'),
       plan.reply && 'reply',
       ...Object.entries(done).filter(([, n]) => n).map(([k, n]) => `${k} ${n}`),
       !digest && 'no calendar',
@@ -549,6 +587,55 @@ function noteQuickReply(text) {
   return publicFeed(addFeed({ kind: 'reply', text, via: 'quick' }));
 }
 
+// --- Places ---
+//
+// The owner's places, as the phone names them. Where they are stays on the
+// phone: the server, and so every Claude run, knows only the names.
+
+const PLACE_ID = /^[A-Za-z0-9_-]{1,40}$/;
+const places = () => getState().places || [];
+
+// → { places } or { error }. Replaces the list.
+function setPlaces(list) {
+  if (!Array.isArray(list) || list.length > MAX_PLACES) return { error: `places must be a list of at most ${MAX_PLACES}` };
+  const seen = new Set();
+  const clean = [];
+  for (const p of list) {
+    const id = typeof p?.id === 'string' && PLACE_ID.test(p.id) ? p.id : null;
+    const name = prompts.line(p?.name, 40);
+    if (!id || !name) return { error: 'each place needs an id ([A-Za-z0-9_-], up to 40) and a name (up to 40)' };
+    const key = name.toLowerCase();
+    if (seen.has(key) || clean.some((c) => c.id === id)) return { error: `duplicate place ${name}` };
+    seen.add(key);
+    clean.push({ id, name, updates: p.updates === true });
+  }
+  state.update(STATE, { places: clean });
+  log.info('agent places set', `count=${clean.length}`);
+  return { places: clean };
+}
+
+// The phone left a place marked for updates. → { run } (null when not due) or { error, code }.
+function departed(placeId) {
+  const place = places().find((p) => p.id === placeId);
+  if (!place) return { error: 'no such place', code: 404 };
+  if (!place.updates) return { error: 'this place has no update on leaving', code: 409 };
+  const now = new Date();
+  const today = prompts.localDate(now);
+  const p = prompts.localParts(now);
+  const st = getState();
+  const notYet = now < prompts.localTime(p.year, p.month, p.day, DEPARTURE_AFTER[0], DEPARTURE_AFTER[1] || 0);
+  if (!st.enabled || notYet || (st.departures || {})[placeId] === today) {
+    log.info(`agent departure place=${placeId} not due`, !st.enabled ? 'the agent is off' : notYet ? 'too early' : 'already today');
+    return { run: null };
+  }
+  state.update(STATE, {
+    departures: { ...(st.departures || {}), [placeId]: today },
+    departure: { placeId, name: place.name, at: now.toISOString() },
+  });
+  log.info(`agent departure place=${placeId}`);
+  return { run: publicRun(requestCycle('departure')) };
+}
+
 function runNow() {
   if (!getState().enabled) return { error: 'the agent is off', code: 409 };
   return { run: publicRun(requestCycle('manual')) };
@@ -573,7 +660,8 @@ function status(since) {
     seq: st.seq,
     feed: items.map(publicFeed),
     actions: openActions().map(publicAction),
-    reminders: reminders.list().filter((r) => r.state === 'scheduled').sort((a, b) => a.at.localeCompare(b.at)).map(publicReminder),
+    reminders: scheduledReminders().map(publicReminder),
+    places: places().map(({ id, name }) => ({ id, name })),
     memory: memory.list().reverse().map((m) => ({ id: m.id, text: m.text, at: m.at })),
   };
 }
@@ -613,6 +701,6 @@ function start() {
 module.exports = {
   LIMITS, MAX_EXECUTED_PER_DAY,
   actions, addFeed, publicAction, publicRun, publicFeed,
-  runs, start, status, postMessage, noteQuickRequest, noteQuickReply, runNow, setEnabled, dismissReminder, deleteMemory,
+  runs, start, status, postMessage, noteQuickRequest, noteQuickReply, setPlaces, departed, placeReminderFired, runNow, setEnabled, dismissReminder, deleteMemory,
   parseSlots, slotTimes,
 };

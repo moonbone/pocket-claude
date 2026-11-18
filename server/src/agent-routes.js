@@ -59,6 +59,25 @@ router.delete('/reminders/:id', (req, res) => {
   res.status(204).end();
 });
 
+// The phone notified a reminder by place; this records it.
+router.post('/reminders/:id/fired', (req, res) => {
+  const { reminder, error, code } = agent.placeReminderFired(req.params.id);
+  if (error) return res.status(code).json({ error });
+  res.json(reminder);
+});
+
+router.put('/places', (req, res) => {
+  const { places, error } = agent.setPlaces(req.body?.places);
+  if (error) return res.status(400).json({ error });
+  res.json({ places });
+});
+
+router.post('/departures', (req, res) => {
+  const { run, error, code } = agent.departed(req.body?.placeId);
+  if (error) return res.status(code).json({ error });
+  res.status(run ? 202 : 200).json({ run });
+});
+
 router.delete('/memory/:id', (req, res) => {
   if (!agent.deleteMemory(req.params.id)) return res.status(404).json({ error: 'no such memory entry' });
   res.status(204).end();
