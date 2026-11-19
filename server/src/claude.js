@@ -142,11 +142,14 @@ function syncCredentials(original, copyPath) {
 // resolves to { text, guard } instead of the text, where `guard` is what the
 // hook saw (readGuard); a failed one carries it as `err.guard`, because a run
 // that timed out may still have made its call.
-function runClaude({ prompt, allowedTools = [], tools = null, images = [], mediaDir = null, calendar = false, guard = null, timeout = 120000 }) {
+// `secrets` ({ name: value }, with `guard`): values the hook fills in for
+// {{name}} placeholders in the arguments of a tool whose rule has `secrets`.
+function runClaude({ prompt, allowedTools = [], tools = null, images = [], mediaDir = null, calendar = false, guard = null, secrets = null, timeout = 120000 }) {
   let tmpDir, configCopy, credsDir, credsOriginal, guardDir;
   if (guard) {
     guardDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pocket-claude-guard-'));
     fs.writeFileSync(path.join(guardDir, 'rules.json'), JSON.stringify(guard));
+    if (secrets) fs.writeFileSync(path.join(guardDir, 'secrets.json'), JSON.stringify(secrets), { mode: 0o600 });
     fs.mkdirSync(path.join(guardDir, 'log'));
   }
   if (calendar) {

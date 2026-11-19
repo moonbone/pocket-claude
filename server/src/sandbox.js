@@ -85,6 +85,9 @@ function sandboxArgs({ mediaDir, configCopy, credsDir, guardDir }) {
       '--ro-bind', path.join(guardDir, 'rules.json'), '/guard/rules.json',
       '--bind', path.join(guardDir, 'log'), '/guard/log',
     );
+    // The values for placeholders, when the run has any: read by the hook only.
+    const secrets = path.join(guardDir, 'secrets.json');
+    if (require('fs').existsSync(secrets)) args.push('--ro-bind', secrets, '/guard/secrets.json');
   }
 
   args.push('--chdir', mediaDir || '/tmp');
