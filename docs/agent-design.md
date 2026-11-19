@@ -150,7 +150,9 @@ log (`tool-guard.js`, `secrets`). The values: the card from `PC_CARD_NUMBER`,
 `PC_CARD_EXP_MONTH`, `PC_CARD_EXP_YEAR`, `PC_CARD_CVV`, `PC_CARD_HOLDER`,
 `PC_CARD_HOLDER_ID`; shipping from `PC_SHIP_NAME`, `PC_SHIP_PHONE`,
 `PC_SHIP_EMAIL`, `PC_SHIP_STREET`, `PC_SHIP_CITY`, `PC_SHIP_ZIP`,
-`PC_SHIP_COUNTRY`; all in the stable server's `.env`.
+`PC_SHIP_COUNTRY`; in `~/.config/pocket-claude/purchase.env` (mode 600, apart
+from the tokens and outside the repository; `PC_PURCHASE_ENV` to move it),
+which `beta.js` loads at start.
 
 Screenshots: `GET /agent/purchases/:id/shots/:name` (PNG/JPEG). Chrome must be
 open on the computer with the Claude extension connected.

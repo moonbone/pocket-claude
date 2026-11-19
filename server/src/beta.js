@@ -12,6 +12,9 @@
 // there is no second copy to keep in sync. The unit file sets PORT, PC_HOST and
 // PC_UPSTREAM, and dotenv leaves alone what is already set.
 require('dotenv').config({ path: process.env.PC_ENV_FILE || require('path').join(__dirname, '..', '.env') });
+// The card and shipping details for purchases (purchases.js) live apart from
+// the tokens, outside the repository, readable by the owner only.
+require('dotenv').config({ path: process.env.PC_PURCHASE_ENV || require('path').join(require('os').homedir(), '.config', 'pocket-claude', 'purchase.env'), quiet: true });
 
 const express = require('express');
 const { createAuth } = require('./auth');
