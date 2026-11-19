@@ -56,7 +56,7 @@ data class FeedItem(
 data class AgentAction(
     val id: String = "",
     val at: String? = null,
-    /** email, email_reply, event or event_update. */
+    /** email, email_reply, event, event_update, purchase, purchase_login or purchase_code. */
     val kind: String = "",
     val title: String? = null,
     val why: String? = null,
@@ -136,10 +136,22 @@ data class AgentMessageResult(val item: FeedItem? = null, val run: AgentRun? = n
 
 /**
  * The approve request: the owner's edit of an email, and [confirmRetry] once the owner has agreed
- * to send again an action that may already have gone out. Null fields are left out of the request.
+ * to send again an action that may already have gone out. [username] and [password] answer a
+ * purchase_login, [code] a purchase_code; they only ever live in this request, never in a log or
+ * on the phone's storage. Null fields are left out of the request.
  */
 @Serializable
-data class ApproveEdit(val subject: String? = null, val body: String? = null, val confirmRetry: Boolean? = null)
+data class ApproveEdit(
+    val subject: String? = null,
+    val body: String? = null,
+    val confirmRetry: Boolean? = null,
+    val username: String? = null,
+    val password: String? = null,
+    val code: String? = null,
+) {
+    // A data class prints its fields: keep the secrets out of any string made of it.
+    override fun toString() = "ApproveEdit(subject=$subject, confirmRetry=$confirmRetry, credentials=${username != null}, code=${code != null})"
+}
 
 @Serializable
 data class AgentSettings(val enabled: Boolean)

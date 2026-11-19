@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -30,14 +31,15 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Lightbulb
+import androidx.compose.material.icons.filled.Password
 import androidx.compose.material.icons.filled.Mail
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material.icons.filled.WbSunny
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -251,7 +253,8 @@ fun AgentScreen(onOpenTask: (String) -> Unit) {
         poke.trySend(Unit)
     }
 
-    fun approve(a: AgentAction) {
+    /** [answer] carries what a purchase_login or purchase_code card asked for; nothing else uses it. */
+    fun approve(a: AgentAction, answer: ApproveEdit? = null) {
         if (a.id in busy) return
         busy += a.id
         actionErrors.remove(a.id)
@@ -259,7 +262,7 @@ fun AgentScreen(onOpenTask: (String) -> Unit) {
         val body = AgentUi.edits["${a.id}/body"]?.takeIf { (a.kind == "email" || a.kind == "email_reply") && it != a.field("body") }
         // The owner went through the "may already have been sent" dialog for this one.
         val confirmRetry = (a.state == "failed" && a.needsCheck).takeIf { it }
-        val edit = ApproveEdit(subject, body, confirmRetry)
+        val edit = ApproveEdit(subject, body, confirmRetry, username = answer?.username, password = answer?.password, code = answer?.code)
         scope.launch {
             try {
                 AgentUi.tracked[a.id] = api.approveAgentAction(a.id, edit)
@@ -393,7 +396,7 @@ fun AgentScreen(onOpenTask: (String) -> Unit) {
                         action = a,
                         busy = a.id in busy,
                         requestError = actionErrors[a.id],
-                        onApprove = { approve(a) },
+                        onApprove = { approve(a, it) },
                         onDismiss = { dismiss(a) },
                         onClose = { AgentUi.tracked.remove(a.id) },
                         onOpenTask = onOpenTask,
@@ -545,7 +548,7 @@ private fun StatusHeader(
  * link in it could be someone else's; only a link the app builds itself is made tappable.
  */
 @Composable
-private fun Field(label: String, value: String, links: Boolean = false) {
+internal fun Field(label: String, value: String, links: Boolean = false) {
     if (value.isBlank()) return
     Column {
         Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -589,7 +592,7 @@ private fun ActionCard(
     action: AgentAction,
     busy: Boolean,
     requestError: String?,
-    onApprove: () -> Unit,
+    onApprove: (ApproveEdit?) -> Unit,
     onDismiss: () -> Unit,
     onClose: () -> Unit,
     onOpenTask: (String) -> Unit,
@@ -599,12 +602,21 @@ private fun ActionCard(
     // Failed, but the tool may have been called: approving again could send it twice.
     val mayHaveGone = a.state == "failed" && a.needsCheck
     val isMail = a.kind == "email" || a.kind == "email_reply"
+    val isPurchase = a.kind == "purchase"
+    val host = a.field("host")
     var confirming by remember(a.id) { mutableStateOf(false) }
+    // A shop's sign-in or code: only in this card's memory, and cleared once sent.
+    var username by remember(a.id) { mutableStateOf("") }
+    var password by remember(a.id) { mutableStateOf("") }
+    var code by remember(a.id) { mutableStateOf("") }
     val (icon, kindLabel, normalLabel) = when (a.kind) {
         "email" -> Triple(Icons.Default.Mail, "New email", "Approve & send")
         "email_reply" -> Triple(Icons.Default.Mail, "Reply to an email", "Approve & send")
         "event" -> Triple(Icons.Default.Event, "New calendar event", "Approve & create")
         "event_update" -> Triple(Icons.Default.EditCalendar, "Change a calendar event", "Approve & update")
+        "purchase" -> Triple(Icons.Default.ShoppingCart, "Buy online", "Approve & pay")
+        "purchase_login" -> Triple(Icons.AutoMirrored.Filled.Login, "Sign in to a shop", "Save & continue")
+        "purchase_code" -> Triple(Icons.Default.Password, "Verification code", "Send code")
         else -> Triple(Icons.Default.HourglassTop, a.kind.ifBlank { "Action" }, "Approve")
     }
     val approveLabel = when {
@@ -612,7 +624,29 @@ private fun ActionCard(
         isMail -> "Send again anyway"
         else -> "Try again anyway"
     }
-    if (confirming) {
+    if (confirming && isPurchase) {
+        // Paying is the one approval that spends money: always asked again, with the amount and the shop.
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text("Pay ${a.field("total")} ${a.field("currency")} at $host?") },
+            text = {
+                Text(
+                    if (mayHaveGone) {
+                        "It may already have been ordered. Check your orders on $host before trying again."
+                    } else {
+                        "The assistant will place the order and pay. Check the screenshots show the right shop, items and total."
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirming = false
+                    onApprove(null)
+                }) { Text(approveLabel) }
+            },
+            dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel") } },
+        )
+    } else if (confirming) {
         AlertDialog(
             onDismissRequest = { confirming = false },
             title = { Text(if (isMail) "Send again?" else "Try again?") },
@@ -628,7 +662,7 @@ private fun ActionCard(
             confirmButton = {
                 TextButton(onClick = {
                     confirming = false
-                    onApprove()
+                    onApprove(null)
                 }) { Text(approveLabel) }
             },
             dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel") } },
@@ -685,6 +719,17 @@ private fun ActionCard(
                         Field("${CHANGE_LABELS[key] ?: key} →", if (key == "start" || key == "end") calendarTime(v) else v)
                     }
                 }
+                "purchase" -> PurchaseDetails(a)
+                "purchase_login" -> if (a.approvable) {
+                    PurchaseLoginFields(host, username, password, editable, { username = it }, { password = it })
+                } else {
+                    Text("Sign in to $host so the assistant can continue", style = MaterialTheme.typography.titleSmall)
+                }
+                "purchase_code" -> if (a.approvable) {
+                    PurchaseCodeField(host, code, editable) { code = it }
+                } else {
+                    Text("$host sent a verification code", style = MaterialTheme.typography.titleSmall)
+                }
                 // A kind this app doesn't know yet: show the whole payload rather than hide it.
                 else -> a.payload.forEach { (key, value) -> Field(key, value.text()) }
             }
@@ -711,6 +756,7 @@ private fun ActionCard(
                         TextButton(onClick = onClose) { Text("Close") }
                     }
                     Field("Result", a.result.text())
+                    if (isPurchase) PurchaseOrderShots(a)
                 }
                 "failed" -> {
                     Text(
@@ -720,20 +766,13 @@ private fun ActionCard(
                         style = contentDirection(MaterialTheme.typography.bodyMedium),
                     )
                     if (mayHaveGone) {
-                        Surface(color = MaterialTheme.colorScheme.errorContainer, shape = CardDefaults.shape, modifier = Modifier.fillMaxWidth()) {
-                            Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(Icons.Default.Warning, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onErrorContainer)
-                                Text(
-                                    if (isMail) {
-                                        "This may already have been sent. Check Sent in Gmail before sending it again."
-                                    } else {
-                                        "This may already have been done. Check the calendar before trying again."
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                )
-                            }
-                        }
+                        WarningLine(
+                            when {
+                                isMail -> "This may already have been sent. Check Sent in Gmail before sending it again."
+                                isPurchase -> "It may already have been ordered. Check your orders on $host before trying again."
+                                else -> "This may already have been done. Check the calendar before trying again."
+                            },
+                        )
                     }
                 }
             }
@@ -741,7 +780,28 @@ private fun ActionCard(
             if (a.approvable) {
                 // Only a tap on this button sends: no swipe, and nothing while a request is out.
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
-                    Button(enabled = !busy, onClick = { if (mayHaveGone) confirming = true else onApprove() }) {
+                    val ready = when (a.kind) {
+                        "purchase_login" -> username.isNotBlank() && password.isNotEmpty()
+                        "purchase_code" -> code.isNotBlank()
+                        else -> true
+                    }
+                    Button(enabled = !busy && ready, onClick = {
+                        when {
+                            a.kind == "purchase_login" -> {
+                                val answer = ApproveEdit(username = username.trim(), password = password)
+                                username = ""
+                                password = ""
+                                onApprove(answer)
+                            }
+                            a.kind == "purchase_code" -> {
+                                val answer = ApproveEdit(code = code.trim())
+                                code = ""
+                                onApprove(answer)
+                            }
+                            isPurchase || mayHaveGone -> confirming = true
+                            else -> onApprove(null)
+                        }
+                    }) {
                         if (busy) CircularProgressIndicator(Modifier.size(18.dp)) else Icon(Icons.Default.Check, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(approveLabel)

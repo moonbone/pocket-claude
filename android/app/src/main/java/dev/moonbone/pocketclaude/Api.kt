@@ -18,6 +18,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.ResponseBody
 import dev.moonbone.pocketclaude.agent.AgentAction
 import dev.moonbone.pocketclaude.agent.AgentMessageResult
 import dev.moonbone.pocketclaude.agent.AgentRun
@@ -195,16 +196,19 @@ class Api(context: Context) {
      * request fails. A JWT the server turns down (its key rotated) is dropped, and the request
      * goes again only if a new one can be minted. Blocking: always called on an IO thread.
      */
-    private fun call(req: Request): String {
+    private fun call(req: Request): String = call(req) { it.string() }
+
+    /** [call] for an answer that isn't text: [read] gets the body of a successful response. */
+    private fun <T> call(req: Request, read: (ResponseBody) -> T): T {
         refreshJwt()
         val jwt = validJwt() ?: throw ApiException(401, NO_JWT)
         return try {
-            send(req, jwt)
+            send(req, jwt, read = read)
         } catch (e: ApiException) {
             if (e.code != 401) throw e
             prefs.jwt = ""
             refreshJwt()
-            send(req, validJwt() ?: throw ApiException(401, NO_JWT))
+            send(req, validJwt() ?: throw ApiException(401, NO_JWT), read = read)
         }
     }
 
@@ -234,14 +238,17 @@ class Api(context: Context) {
         }
     }
 
-    private fun send(req: Request, bearer: String, using: OkHttpClient = client): String =
+    private fun send(req: Request, bearer: String, using: OkHttpClient = client): String = send(req, bearer, using) { it.string() }
+
+    private fun <T> send(req: Request, bearer: String, using: OkHttpClient = client, read: (ResponseBody) -> T): T =
         using.newCall(req.newBuilder().header("Authorization", "Bearer $bearer").build()).execute().use { res ->
-        val body = res.body?.string().orEmpty()
         if (!res.isSuccessful) {
+            val body = res.body?.string().orEmpty()
             val message = runCatching { json.parseToJsonElement(body).jsonObject["error"]?.jsonPrimitive?.content }.getOrNull()
             throw ApiException(res.code, message ?: "HTTP ${res.code}")
         }
-        body
+        val body = res.body ?: throw ApiException(res.code, "Empty response")
+        read(body)
     }
 
     private suspend fun get(path: String) = withContext(Dispatchers.IO) { call(request(url(path)).build()) }
@@ -425,6 +432,16 @@ class Api(context: Context) {
     }
 
     suspend fun dismissAgentAction(id: String): AgentAction = agentJson.decodeFromString(post("/agent/actions/$id/dismiss", "{}"))
+
+    /**
+     * A screenshot the assistant's browser took while buying ([name] from the purchase action's
+     * payload): PNG or JPEG bytes. The name goes in as one path segment, so it can't reach
+     * anything but that purchase's shots.
+     */
+    suspend fun purchaseShot(purchaseId: String, name: String): ByteArray = withContext(Dispatchers.IO) {
+        val target = url("/agent/purchases").newBuilder().addPathSegment(purchaseId).addPathSegment("shots").addPathSegment(name).build()
+        call(request(target).build()) { it.bytes() }
+    }
 
     suspend fun deleteAgentReminder(id: String) {
         withContext(Dispatchers.IO) { call(request(url("/agent/reminders/$id")).delete().build()) }
