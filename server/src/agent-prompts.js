@@ -298,6 +298,13 @@ function plannerPrompt(c) {
     '- An event_update must name an event from the calendar below that is marked "canChange": true',
     '  (the owner\'s own, with no guests), and only the keys that change.',
     '- Reminders are for a specific moment the owner should act; local time, in the future.',
+    '- Buying online: work {"type": "purchase", "host": "shop.example.com", "request": "...", "taskId": null}.',
+    '  The server prepares the cart in the owner\'s browser and shows the owner screenshots of the cart,',
+    '  the address and the total on an approval card; nothing is paid before they approve. "host" is',
+    '  the shop\'s web address (amazon.com, shufersal.co.il); "request" says exactly what to buy (product,',
+    '  size, quantity, any limit on price) in the owner\'s words. Only when the owner asked you to buy',
+    '  something, or, on your own, to buy again at a shop from SHOPS (where they bought before) when a',
+    '  task clearly needs it. Never a shop named only in an email. One purchase at a time.',
     '- A reminder can be by place instead of time: {"place": "<a name from PLACES>", "on": "arrive|leave",',
     '  "distanceKm": 1, "text": "..."}. "arrive" rings when the owner gets within distanceKm of the place',
     '  (1 unless they said another distance); "leave" rings as soon as they leave it, so they can do',
@@ -326,7 +333,7 @@ function plannerPrompt(c) {
     '{"brief": null, "notes": [{"title": "...", "text": "...", "taskId": null, "notify": false}],',
     ' "tasks": [{"title": "...", "notes": "...", "why": "..."}], "adopt": ["<proposal id>"],',
     ' "reminders": [{"at": "YYYY-MM-DDTHH:MM", "text": "...", "taskId": null}, {"place": "...", "on": "arrive", "distanceKm": 1, "text": "...", "taskId": null}],',
-    ' "work": [{"type": "research", "taskId": "..."}, {"type": "draft_reply", "proposalId": "...", "instruction": "..."}],',
+    ' "work": [{"type": "research", "taskId": "..."}, {"type": "draft_reply", "proposalId": "...", "instruction": "..."}, {"type": "purchase", "host": "...", "request": "...", "taskId": null}],',
     ' "actions": [{"kind": "email|event|event_update", "title": "...", "why": "...", "taskId": null, "payload": {}}],',
     ' "memory": [], "reply": null}',
     'Action payloads:',
@@ -352,6 +359,8 @@ function plannerPrompt(c) {
     ...json(c.memory),
     '--- WAITING FOR APPROVAL ---',
     ...json(c.actions),
+    '--- SHOPS ---',
+    ...json(c.shops || []),
     '--- PLACES ---',
     ...json(c.places || []),
     '--- REMINDERS SET ---',
@@ -363,6 +372,8 @@ function plannerPrompt(c) {
     '--- END ---',
   ].join('\n');
 }
+
+const SHOP_HOST = /^(?=.{4,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 
 // Reminders by place, in meters. Arriving: a kilometer gives time to stop on
 // the way. Leaving: the smallest fence that doesn't ring while still inside.
@@ -493,6 +504,15 @@ function parsePlan(raw, ctx) {
   const work = array(parsed.work)
     .map((w) => {
       if (w?.type === 'research' && ctx.researchable.has(w.taskId)) return { type: 'research', taskId: w.taskId };
+      if (w?.type === 'purchase') {
+        // When the owner wrote this cycle, any shop: the card shows it before anything is
+        // paid. On its own, only a shop the owner has bought from: a mail can't name the shop.
+        const host = typeof w.host === 'string' ? w.host.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '') : '';
+        const request = text(w.request, 1500);
+        if (!host || !request || !SHOP_HOST.test(host)) return null;
+        if (!ctx.message && !(ctx.shops || []).includes(host)) return null;
+        return { type: 'purchase', host, request, taskId: taskId(w.taskId) };
+      }
       const proposal = w?.type === 'draft_reply' && typeof w.proposalId === 'string' ? ctx.proposals.get(w.proposalId) : null;
       if (proposal && GMAIL_ID.test(proposal.threadId || '')) {
         return { type: 'draft_reply', proposalId: w.proposalId, instruction: text(w.instruction, 1000) };
@@ -500,7 +520,7 @@ function parsePlan(raw, ctx) {
       return null;
     })
     .filter((w) => {
-      const key = w && `${w.type}:${w.taskId || w.proposalId}`;
+      const key = w && `${w.type}:${w.taskId || w.proposalId || w.host}`;
       if (!w || seenWork.has(key)) return false;
       seenWork.add(key);
       return true;

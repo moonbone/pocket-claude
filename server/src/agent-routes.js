@@ -60,6 +60,13 @@ router.delete('/reminders/:id', (req, res) => {
   res.status(204).end();
 });
 
+// A screenshot the browser took for a purchase (the cart before, the confirmation after).
+router.get('/purchases/:id/shots/:name', (req, res) => {
+  const file = require('./purchases').shotPath(req.params.id, req.params.name);
+  if (!file) return res.status(404).json({ error: 'no such screenshot' });
+  res.sendFile(file);
+});
+
 // The phone notified a reminder by place; this records it.
 router.post('/reminders/:id/fired', (req, res) => {
   const { reminder, error, code } = agent.placeReminderFired(req.params.id);

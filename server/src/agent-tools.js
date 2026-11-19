@@ -52,6 +52,13 @@ const PLANNER_RUN = { tools: [], allowedTools: [], calendar: false };
 // get them, each is also told which part the other one does.
 const ROUTER_RUN = { tools: [], allowedTools: [], calendar: false };
 
+// Buying online (purchases.js) runs in the owner's Chrome, outside this file's
+// sandboxed runs: its tool list is in browser.js (Chrome page tools only, no
+// javascript_tool, uploads or console), held by the guard to the one shop's
+// host. Preparing gets the shipping and shop-login placeholders and no card,
+// so it can't pay; ordering, only after the owner approved the screenshots,
+// also gets the card placeholders. No run ever sees a value.
+
 // Research on one task: web search only, and no connectors, so nothing of the
 // owner's can be read in it. Its prompt is built by the server from the task
 // (title, notes, the owner's own messages), never from what the planner wrote.

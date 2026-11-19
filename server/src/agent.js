@@ -391,6 +391,13 @@ async function applyPlan(run, plan, { open, proposals, departure }) {
   const byId = new Map(open.map((t) => [t.id, t]));
   await Promise.all(plan.work.map(async (w) => {
     try {
+      if (w.type === 'purchase') {
+        // Started, not awaited: preparing takes minutes in the browser, and ends in a card.
+        const { error } = require('./purchases').start({ host: w.host, request: w.request, by: run.kind === 'message' ? 'owner' : 'agent', taskId: w.taskId });
+        if (error) log.error(`agent purchase run=${run.id} not started: ${error}`);
+        else done.purchases = (done.purchases || 0) + 1;
+        return;
+      }
       if (w.type === 'research') {
         // Awaited first: `done.research += await …` would read the count before the other worker added to it.
         const found = await research(run, byId.get(w.taskId));
@@ -443,6 +450,7 @@ async function runCycle(run) {
       briefAllowed: brief,
       departure: departure ? { place: departure.name } : null,
       places: places().map((pl) => pl.name),
+      shops: require('./purchases').knownHosts(),
       memoryAllowed: message,
       tasks: open.map((t) => ({
         id: t.id,
@@ -496,6 +504,7 @@ async function runCycle(run) {
         ownerText: messages.map((m) => m.text).join('\n'),
         briefAllowed: brief || Boolean(departure),
         places: places(),
+        shops: require('./purchases').knownHosts(),
         memoryAllowed: message,
         message,
         limits: LIMITS,
@@ -700,7 +709,7 @@ function start() {
 
 module.exports = {
   LIMITS, MAX_EXECUTED_PER_DAY,
-  actions, addFeed, publicAction, publicRun, publicFeed,
+  actions, addFeed, createAction, publicAction, publicRun, publicFeed,
   runs, start, status, postMessage, noteQuickRequest, noteQuickReply, setPlaces, departed, placeReminderFired, runNow, setEnabled, dismissReminder, deleteMemory,
   parseSlots, slotTimes,
 };

@@ -126,6 +126,13 @@ function approve(id, body) {
   if (action.needsCheck && given.confirmRetry !== true) {
     return { error: 'this action may already have gone out: check, then approve with confirmRetry', code: 409 };
   }
+  // Purchases have their own flow (purchases.js): preparing in the browser, ordering after this.
+  if (action.kind.startsWith('purchase')) {
+    const { action: done, error, code } = require('./purchases').approve(action, given);
+    if (error) return { error, code };
+    log.info(`agent action approved id=${id}`, `kind=${action.kind}`, `retry=${given.confirmRetry === true}`);
+    return { action: agent.publicAction(done) };
+  }
   if (executedToday() >= agent.MAX_EXECUTED_PER_DAY) return { error: `at most ${agent.MAX_EXECUTED_PER_DAY} actions a day`, code: 429 };
   const { payload, error } = edited(action, given);
   if (error) return { error, code: 400 };
@@ -148,6 +155,7 @@ function dismiss(id) {
   if (!action) return { error: 'no such action', code: 404 };
   if (!['pending', 'failed'].includes(action.state)) return { error: `the action is ${action.state}`, code: 409 };
   log.info(`agent action dismissed id=${id}`);
+  if (action.kind.startsWith('purchase')) require('./purchases').dismiss(action);
   return { action: agent.publicAction(agent.actions.update(id, { state: 'dismissed', needsCheck: false })) };
 }
 

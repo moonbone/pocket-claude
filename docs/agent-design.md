@@ -119,6 +119,42 @@ will answer. The phone, given `agentRun` (from its own request, or from the
 watch over the Data Layer), follows that cycle and syncs the feed when it
 ends, so the answer is notified at once instead of at the next 15-minute sync.
 
+## Buying online
+
+The owner asks ("buy X at shop Y"), or the agent, on its own, proposes buying
+again at a shop the owner has bought from (`SHOPS`); never at a shop named only
+in an email. The planner adds work `{ "type": "purchase", "host", "request" }`
+and `purchases.js` takes it from there:
+
+1. **Preparing**: a browser run in the owner's Chrome (`browser.js`, like the
+   Keep runs) on that host only. It signs in, fills the cart, goes through
+   checkout to the last step before paying, and takes screenshots of the cart,
+   the address and the total. It has no card: it can't pay.
+2. An approval card, kind `purchase`, with those screenshots (the source of
+   truth), what the run read (items, shipping, total) and `newShop` when the
+   owner hasn't bought there before.
+3. **Ordering**, after approval: a fresh browser run checks the cart and the
+   total are what the owner saw (else it stops, "changed"), pays, and takes a
+   screenshot of the confirmation (`orderShots`). If it fails after the card
+   was typed, the action gets `needsCheck`.
+
+A shop that wants the owner's account gives a `purchase_login` card (approve
+with `{ "username", "password" }`, kept in `data/shop-logins.json`, mode 600),
+one that sent a code a `purchase_code` card (approve with `{ "code" }`); either
+starts preparing again.
+
+**Secrets never reach a model.** The runs type placeholders
+(`{{card.number}}`, `{{ship.street}}`, `{{login.password}}`) and the guard hook
+fills in the value as the call is made, and puts the placeholder back in its
+log (`tool-guard.js`, `secrets`). The values: the card from `PC_CARD_NUMBER`,
+`PC_CARD_EXP_MONTH`, `PC_CARD_EXP_YEAR`, `PC_CARD_CVV`, `PC_CARD_HOLDER`,
+`PC_CARD_HOLDER_ID`; shipping from `PC_SHIP_NAME`, `PC_SHIP_PHONE`,
+`PC_SHIP_EMAIL`, `PC_SHIP_STREET`, `PC_SHIP_CITY`, `PC_SHIP_ZIP`,
+`PC_SHIP_COUNTRY`; all in the stable server's `.env`.
+
+Screenshots: `GET /agent/purchases/:id/shots/:name` (PNG/JPEG). Chrome must be
+open on the computer with the Claude extension connected.
+
 ## Where the tasks are
 
 The agent never opens the task files. It goes through `server/src/backend.js`:
