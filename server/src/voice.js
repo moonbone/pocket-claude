@@ -207,6 +207,57 @@ function start({ text, transcribe, lang }) {
   return commands.get(cmd.id);
 }
 
+// How loud a 16-bit PCM WAV is, to tell a silent recording (all zeros: the
+// microphone gave nothing) from a quiet one or a transcription problem.
+// Nothing of the audio is kept.
+function wavLevel(buf) {
+  try {
+    if (buf.toString('ascii', 0, 4) !== 'RIFF' || buf.toString('ascii', 8, 12) !== 'WAVE') return null;
+    let i = 12;
+    let rate = 16000;
+    let bits = 16;
+    while (i + 8 <= buf.length) {
+      const id = buf.toString('ascii', i, i + 4);
+      const size = buf.readUInt32LE(i + 4);
+      if (id === 'fmt ') {
+        rate = buf.readUInt32LE(i + 12);
+        bits = buf.readUInt16LE(i + 22);
+      }
+      if (id === 'data') {
+        if (bits !== 16) return null;
+        const end = Math.min(buf.length, i + 8 + size);
+        let peak = 0;
+        let sum = 0;
+        let zeros = 0;
+        let n = 0;
+        for (let j = i + 8; j + 1 < end; j += 2, n++) {
+          const v = buf.readInt16LE(j);
+          if (v === 0) zeros++;
+          peak = Math.max(peak, Math.abs(v));
+          sum += v * v;
+        }
+        const db = (x) => (x > 0 ? Math.round(20 * Math.log10(x / 32768)) : -Infinity);
+        return {
+          seconds: (n / rate).toFixed(1), peak: db(peak), rms: db(Math.sqrt(sum / Math.max(n, 1))),
+          zeros: Math.round((100 * zeros) / Math.max(n, 1)), dataStart: i + 8, dataEnd: end,
+        };
+      }
+      i += 8 + size + (size % 2);
+    }
+  } catch {
+    // Not a WAV this can read.
+  }
+  return null;
+}
+
+// 16-bit samples in place, by `db` decibels, clipped at full scale.
+function amplify(buf, start, end, db) {
+  const factor = 10 ** (db / 20);
+  for (let j = start; j + 1 < end; j += 2) {
+    buf.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(buf.readInt16LE(j) * factor))), j);
+  }
+}
+
 const router = express.Router();
 
 router.post('/commands', express.json({ limit: '1mb' }), async (req, res) => {
@@ -232,6 +283,13 @@ router.post('/voice', express.raw({ type: Object.keys(AUDIO_TYPES), limit: '10mb
     const { status, json } = await upstream('POST', `/voice?${query}`, { body: req.body, type }).catch((err) => ({ status: 502, json: { error: err.message } }));
     return res.status(status).json(json);
   }
+  const level = ext === '.wav' ? wavLevel(req.body) : null;
+  // The watch records quietly (a peak around -33 dBFS when spoken to from the
+  // wrist), and quieter still the transcriber's silence filter drops it all.
+  // Raised so the loudest moment is near -6 dBFS, by at most 30 dB.
+  const gain = level && level.peak > -60 && level.peak < -12 ? Math.min(-6 - level.peak, 30) : 0;
+  if (gain) amplify(req.body, level.dataStart, level.dataEnd, gain);
+  if (level) log.info('voice audio', `seconds=${level.seconds}`, `peak=${level.peak}dBFS`, `rms=${level.rms}dBFS`, `zeros=${level.zeros}%`, `gain=${gain}dB`);
   const audioPath = path.join(AUDIO_DIR, `voice-${crypto.randomBytes(8).toString('hex')}${ext}`);
   fs.writeFileSync(audioPath, req.body);
   const transcribe = () => transcribeShort(audioPath, lang).finally(() => fs.rmSync(audioPath, { force: true }));
