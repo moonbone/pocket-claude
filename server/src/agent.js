@@ -691,9 +691,34 @@ let started = false;
 // After a restart: what was running was cut off. An action that was being
 // executed may or may not have gone out, so it is failed and marked
 // `needsCheck`: approving it again takes the owner's word that they looked.
+// The owner hears once when Claude's login on the computer stops working
+// (every run with the calendar or mail fails until it's renewed), and once
+// when it works again. Kept in the state, so a restart doesn't say it twice.
+function watchAuth() {
+  const { authEvents } = require('./claude');
+  authEvents.on('failed', (why) => {
+    if (getState().authDown) return;
+    state.update(STATE, { authDown: new Date().toISOString() });
+    log.error('claude login failed; telling the owner', why);
+    addFeed({
+      kind: 'error',
+      title: 'Claude התנתק במחשב',
+      text: 'ההתחברות של Claude במחשב פגה ולא התחדשה, אז כל מה שמשתמש ביומן או במייל נכשל: העוזר, הסריקות והבקשות הקוליות. כדי לתקן: לפתוח במחשב טרמינל ולהריץ claude, ואם הוא מבקש, ‎/login.',
+      notify: true,
+    });
+  });
+  authEvents.on('ok', () => {
+    if (!getState().authDown) return;
+    state.update(STATE, { authDown: null });
+    log.info('claude login works again');
+    addFeed({ kind: 'note', title: 'Claude מחובר שוב', text: 'ההתחברות במחשב עובדת שוב, והכול חוזר לפעול.', notify: true });
+  });
+}
+
 function start() {
   if (started) return;
   started = true;
+  watchAuth();
   for (const run of runs.list()) {
     if (run.status === 'running') runs.update(run.id, { status: 'error', finished: new Date().toISOString(), error: 'interrupted by a server restart', summary: 'failed' });
   }

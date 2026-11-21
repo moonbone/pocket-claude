@@ -4,6 +4,14 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
+const { EventEmitter } = require('events');
+
+// 'failed' when a run couldn't sign in to Claude (the login on this machine
+// expired and couldn't be refreshed), 'ok' after any run that worked: the
+// agent tells the owner (agent.js), since every connector run fails until the
+// login is renewed and nothing else would say so.
+const authEvents = new EventEmitter();
+const AUTH_FAILED = /Failed to authenticate|OAuth (session|token) (has )?expired|Invalid API key|Please run \/login/i;
 const { sandboxArgs, HOME } = require('./sandbox');
 const log = require('./logger');
 
@@ -200,8 +208,10 @@ function runClaude({ prompt, allowedTools = [], tools = null, images = [], media
       // stderr alone can be just noise — keep both.
       if (error) {
         const detail = [`exit=${error.code ?? error.signal}`, `stdout=${JSON.stringify(stdout.trim())}`, `stderr=${JSON.stringify(stderr.trim())}`];
+        if (AUTH_FAILED.test(stdout) || AUTH_FAILED.test(stderr)) authEvents.emit('failed', stdout.trim().slice(0, 200));
         return reject(Object.assign(new Error(`claude failed: ${detail.join(' ')}`), seen && { guard: seen }));
       }
+      authEvents.emit('ok');
       if (guard) return resolve({ text: stdout.trim(), guard: seen });
       if (!images.length) return resolve(stdout.trim());
       const result = stdout.split('\n').map((line) => { try { return JSON.parse(line); } catch { return null; } })
@@ -223,4 +233,4 @@ function runClaude({ prompt, allowedTools = [], tools = null, images = [], media
   });
 }
 
-module.exports = { runClaude, dateContext, CALENDAR_RULES, CALENDAR_TOOLS, TIMEZONE };
+module.exports = { runClaude, authEvents, dateContext, CALENDAR_RULES, CALENDAR_TOOLS, TIMEZONE };
