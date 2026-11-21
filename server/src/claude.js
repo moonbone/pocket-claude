@@ -173,7 +173,9 @@ function runClaude({ prompt, allowedTools = [], tools = null, images = [], media
     ...sandboxArgs({ mediaDir, configCopy, credsDir, guardDir }),
     'claude',
     '-p',
-    ...(images.length ? ['--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'] : [prompt, '--output-format', 'text']),
+    // The prompt goes on stdin: as an argument, a long one (a task review with
+    // long threads) hits the kernel's 128 KB limit on one argument (E2BIG).
+    ...(images.length ? ['--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'] : ['--output-format', 'text']),
     '--model',
     process.env.PC_MODEL || 'opus',
     '--effort',
@@ -213,6 +215,8 @@ function runClaude({ prompt, allowedTools = [], tools = null, images = [], media
         { type: 'text', text: prompt },
       ];
       child.stdin.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content } })}\n`);
+    } else {
+      child.stdin.write(prompt);
     }
     // An open stdin makes claude wait for more input.
     child.stdin.end();
