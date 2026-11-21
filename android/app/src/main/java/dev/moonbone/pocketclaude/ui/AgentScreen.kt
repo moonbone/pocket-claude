@@ -614,7 +614,7 @@ private fun ActionCard(
         "email_reply" -> Triple(Icons.Default.Mail, "Reply to an email", "Approve & send")
         "event" -> Triple(Icons.Default.Event, "New calendar event", "Approve & create")
         "event_update" -> Triple(Icons.Default.EditCalendar, "Change a calendar event", "Approve & update")
-        "purchase" -> Triple(Icons.Default.ShoppingCart, "Buy online", "Approve & pay")
+        "purchase" -> Triple(Icons.Default.ShoppingCart, if (a.payload["bill"] != null) "Pay a bill" else "Buy online", "Approve & pay")
         "purchase_login" -> Triple(Icons.AutoMirrored.Filled.Login, "Sign in to a shop", "Save & continue")
         "purchase_code" -> Triple(Icons.Default.Password, "Verification code", "Send code")
         else -> Triple(Icons.Default.HourglassTop, a.kind.ifBlank { "Action" }, "Approve")

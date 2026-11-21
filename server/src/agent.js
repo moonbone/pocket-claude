@@ -2,7 +2,7 @@ const { runClaude } = require('./claude');
 const { Store } = require('./jobs');
 const backend = require('./backend');
 const prompts = require('./agent-prompts');
-const { OBSERVER_RUN, PLANNER_RUN, RESEARCH_RUN, draftReplyRun } = require('./agent-tools');
+const { billRun, OBSERVER_RUN, PLANNER_RUN, RESEARCH_RUN, draftReplyRun } = require('./agent-tools');
 const log = require('./logger');
 
 // The agent: a few times a day (and whenever the owner writes to it) it reads
@@ -300,6 +300,27 @@ async function draftReply(run, proposal, instruction) {
   return draft;
 }
 
+// A bill from the inbox: one run reads the thread (and nothing else), the
+// payment link is checked to be in the email, and the purchase flow opens it
+// and stops before paying, for the owner to see. → true when it started.
+async function payBill(run, proposal) {
+  if (!proposal) return false;
+  const started = Date.now();
+  const { text, guard } = await runClaude({ prompt: prompts.billPrompt(proposal), ...billRun(proposal.threadId), timeout: 300000 });
+  const bill = prompts.parseBill(text, prompts.threadMessages(guard.responses, proposal.threadId));
+  log.info(`agent bill run=${run.id}`, `proposal=${proposal.id}`, bill ? `host=${bill.host} mismatch=${bill.mismatch}` : 'no payable bill', `ms=${Date.now() - started}`);
+  if (!bill) return false;
+  const { error } = require('./purchases').start({
+    host: bill.host,
+    url: bill.url,
+    request: [`Pay ${bill.payee || 'this bill'}`, bill.invoice && `invoice ${bill.invoice}`, bill.amount && `amount ${bill.amount} ${bill.currency}`].filter(Boolean).join(', '),
+    by: 'agent',
+    bill: { threadId: proposal.threadId, ...bill },
+  });
+  if (error) log.error(`agent bill run=${run.id} not started: ${error}`);
+  return !error;
+}
+
 // Carries out a validated plan. Every step checks again what the parser can't
 // know: duplicates of open tasks and pending actions, and the caps across the
 // planner's actions and the drafts.
@@ -391,6 +412,10 @@ async function applyPlan(run, plan, { open, proposals, departure }) {
   const byId = new Map(open.map((t) => [t.id, t]));
   await Promise.all(plan.work.map(async (w) => {
     try {
+      if (w.type === 'pay_bill') {
+        if (await payBill(run, proposals.get(w.proposalId))) done.bills = (done.bills || 0) + 1;
+        return;
+      }
       if (w.type === 'purchase') {
         // Started, not awaited: preparing takes minutes in the browser, and ends in a card.
         const { error } = require('./purchases').start({ host: w.host, request: w.request, by: run.kind === 'message' ? 'owner' : 'agent', taskId: w.taskId });
@@ -442,6 +467,11 @@ async function runCycle(run) {
     const pendingNow = openActions();
     const drafted = new Set(pendingNow.filter((a) => a.kind === 'email_reply').map((a) => a.payload.threadId));
     const proposals = new Map(proposalList.map((p) => [p.id, p]));
+    // Bills that can be offered for paying: a card is set, and this thread has no purchase yet.
+    const purchasesMod = require('./purchases');
+    const payable = new Set(purchasesMod.cardReady()
+      ? proposalList.filter((p) => prompts.GMAIL_ID.test(p.threadId || '') && !purchasesMod.hasThread(p.threadId)).map((p) => p.id)
+      : []);
     const now = new Date();
     const brief = briefAllowed(now);
 
@@ -466,6 +496,7 @@ async function runCycle(run) {
       proposals: proposalList.slice(0, 40).map((p) => ({
         id: p.id, title: clip(p.title, 200), notes: clip(p.notes, 500), from: clip(p.from, 100), subject: clip(p.subject, 200),
         due: p.due || undefined, canDraft: prompts.GMAIL_ID.test(p.threadId || '') && !drafted.has(p.threadId),
+        canPay: payable.has(p.id) || undefined,
       })),
       memory: memory.list().reverse().map((m) => m.text),
       actions: pendingNow.map(actionSummary),
@@ -504,6 +535,7 @@ async function runCycle(run) {
         ownerText: messages.map((m) => m.text).join('\n'),
         briefAllowed: brief || Boolean(departure),
         places: places(),
+        payable,
         shops: require('./purchases').knownHosts(),
         memoryAllowed: message,
         message,

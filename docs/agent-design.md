@@ -138,6 +138,17 @@ and `purchases.js` takes it from there:
    screenshot of the confirmation (`orderShots`). If it fails after the card
    was typed, the action gets `needsCheck`.
 
+**Bills from the inbox.** When a card is set (`PC_CARD_NUMBER`), an inbox
+proposal gets `canPay`, and the planner may add work
+`{ "type": "pay_bill", "proposalId" }`. A run that can only read that one
+thread (`billRun`, like a draft) reports the payment link, payee and amount;
+the link must appear in the email's text word for word, and the sender is
+taken from Gmail's answer. The purchase flow then opens that link and stops
+before the card; the card (kind `purchase`, with `bill`) shows the sender,
+the bill's details, and `mismatch` when the payment page is not on the
+sender's domain. The preparing run gets only the payer's name, email and
+phone. Once per email thread.
+
 A shop that wants the owner's account gives a `purchase_login` card (approve
 with `{ "username", "password" }`, kept in `data/shop-logins.json`, mode 600),
 one that sent a code a `purchase_code` card (approve with `{ "code" }`); either

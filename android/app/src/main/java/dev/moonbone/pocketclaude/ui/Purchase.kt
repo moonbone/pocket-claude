@@ -93,14 +93,34 @@ private fun AgentAction.names(key: String): List<String> =
 @Composable
 internal fun PurchaseDetails(a: AgentAction) {
     val host = a.field("host")
+    // A bill from the inbox: the payment page's link came from that email.
+    val bill = a.payload["bill"] as? JsonObject
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Shop", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(if (bill != null) "Payment page" else "Shop", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         SelectionContainer {
             Text(host.ifBlank { "(no shop given)" }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         }
     }
+    if (bill != null) {
+        // Who sent it, as Gmail gave it: the main thing to check before paying a bill from an email.
+        Field("Bill from (the email's sender)", bill["from"].text())
+        Field("Email subject", bill["subject"].text())
+        val details = listOfNotNull(
+            bill["payee"].text().takeIf { it.isNotBlank() }?.let { "To: $it" },
+            bill["invoice"].text().takeIf { it.isNotBlank() }?.let { "Invoice $it" },
+            bill["amountInMail"].text().takeIf { it.isNotBlank() }?.let { "Amount in the email: $it ${bill["currency"].text()}".trim() },
+            bill["due"].text().takeIf { it.isNotBlank() }?.let { "Due $it" },
+        )
+        if (details.isNotEmpty()) Field("The bill", details.joinToString("\n"))
+        if (bill["mismatch"].text() == "true") {
+            WarningLine("The payment page isn't on the sender's domain. Payment services often are; still, check it's the real one before paying.")
+        }
+    }
     if (a.field("newShop") == "true") {
-        WarningLine("A shop you haven't bought from through the assistant before — check the address is the real shop")
+        WarningLine(
+            if (bill != null) "You haven't paid on this site through the assistant before — check the address is the real one"
+            else "A shop you haven't bought from through the assistant before — check the address is the real shop",
+        )
     }
     ShotRow(a.field("purchaseId"), a.names("shots"))
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {

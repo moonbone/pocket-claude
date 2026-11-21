@@ -78,6 +78,12 @@ const draftReplyRun = (threadId) => ({
   guard: { [`${GMAIL}get_thread`]: { match: { threadId }, max: 3 } },
 });
 
+// Reading a bill (agent.js, payBill): get_thread, and only for that thread,
+// like a draft. It only reads: who sent it, how much, and the payment link,
+// which the server then checks is in the email word for word. Paying is the
+// purchase flow's (purchases.js), after the owner saw the payment page.
+const billRun = draftReplyRun;
+
 // The executors, one per action kind, run only after the owner approved the
 // action. Each sees the approved payload and nothing else, and holds exactly
 // the one tool that does that action: no read tools either, so there is
@@ -100,4 +106,4 @@ const executorRun = (kind, args) => ({
   guard: { [EXECUTOR_TOOLS[kind]]: { exact: args, max: 1 } },
 });
 
-module.exports = { OBSERVER_RUN, PLANNER_RUN, ROUTER_RUN, RESEARCH_RUN, draftReplyRun, executorRun, EXECUTOR_TOOLS };
+module.exports = { OBSERVER_RUN, PLANNER_RUN, ROUTER_RUN, RESEARCH_RUN, draftReplyRun, billRun, executorRun, EXECUTOR_TOOLS };

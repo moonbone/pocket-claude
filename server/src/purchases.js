@@ -29,6 +29,11 @@ const log = require('./logger');
 // the owner as a card of its own (`purchase_login`, `purchase_code`); the
 // answer starts the preparing again.
 //
+// A bill from the inbox (agent.js, payBill) takes the same way: preparing
+// opens the payment link from the email (checked to be in it word for word)
+// and stops before the card; the card shows who sent the email and warns when
+// the payment page isn't on the sender's domain.
+//
 // Status: preparing → ready (card waiting) → ordering → ordered | failed;
 // preparing → needs_login | needs_code → preparing; ready → dismissed.
 
@@ -83,7 +88,15 @@ function setLogin(host, username, password) {
   fs.writeFileSync(LOGINS, JSON.stringify(all), { mode: 0o600 });
 }
 
+const cardReady = () => Boolean(process.env.PC_CARD_NUMBER);
+const hasThread = (threadId) => purchases.list().some((p) => p.bill?.threadId === threadId);
+
 function secretsFor(p, { card }) {
+  // A payment page asks the payer's name, email and phone, not an address.
+  if (p.bill) {
+    const payer = fromEnv({ 'ship.name': SHIP['ship.name'], 'ship.email': SHIP['ship.email'], 'ship.phone': SHIP['ship.phone'] });
+    return { ...payer, ...(card && fromEnv(CARD)) };
+  }
   const login = logins()[p.host];
   return {
     ...fromEnv(SHIP),
@@ -111,7 +124,37 @@ const SHARED = [
   'sign-in form. If a field shows the placeholder text itself after typing, say so and stop.',
 ].join('\n');
 
+function prepareBillPrompt(p, secrets) {
+  const b = p.bill;
+  return [
+    `Open the payment page of a bill the owner got by email, on ${p.host}, up to the last step before payment.`,
+    '',
+    SHARED,
+    '',
+    `Placeholders you can use now: ${placeholders(secrets)}.`,
+    'There are no payment details in this run: you can not and must not pay. Stop on the page',
+    'where the next step is entering card details or confirming the payment.',
+    '',
+    `1. Open ${b.url}`,
+    '2. If the page asks who pays (name, email, phone), fill them with the placeholders. If it asks',
+    '   for an amount and the bill below gives one, enter exactly that; if it gives none, stop with',
+    '   status "failed" and say the amount is missing. Do not sign up for anything.',
+    '3. On the last page before payment, take screenshots that together show the payee, what is',
+    '   paid (invoice, period), and the amount to be charged. Take them last.',
+    '',
+    'Reply with ONLY a JSON object, no code fence:',
+    '{"status": "ready|failed", "items": [{"name": "what is paid", "quantity": 1, "price": "..."}],',
+    ' "shipping": {"address": "", "method": "", "cost": ""}, "total": "the amount to be charged", "currency": "ILS",',
+    ' "checkoutUrl": "https://... the page to continue from", "message": "one or two sentences for the owner, in Hebrew"}',
+    '',
+    '--- THE BILL, AS READ FROM THE EMAIL (JSON) ---',
+    JSON.stringify({ from: b.from, subject: b.subject, payee: b.payee, invoice: b.invoice, amount: b.amount, currency: b.currency, due: b.due }),
+    '--- END ---',
+  ].join('\n');
+}
+
 function preparePrompt(p, secrets) {
+  if (p.bill) return prepareBillPrompt(p, secrets);
   return [
     `Prepare an online purchase for the owner on ${p.host}, up to the last step before payment.`,
     '',
@@ -157,7 +200,7 @@ function orderPrompt(p, secrets) {
     '',
     `Placeholders you can use now: ${placeholders(secrets)}.`,
     '',
-    `1. Open ${s.checkoutUrl || `https://${p.host}`} (the cart and checkout of this shop). Sign in`,
+    `1. Open ${s.checkoutUrl || p.bill?.url || `https://${p.host}`} (the ${p.bill ? 'payment page of the bill' : 'cart and checkout of this shop'}). Sign in`,
     '   with the login placeholders if asked.',
     '2. Check the cart against what the owner approved, below: the same items and quantities,',
     `   and a total of exactly ${s.total} ${s.currency}. If anything differs (an item, a`,
@@ -243,13 +286,14 @@ const publicPurchase = (p) => ({
 const knownHosts = () => [...new Set(purchases.list().filter((p) => p.status === 'ordered').map((p) => p.host))];
 
 // → { purchase } or { error, code }. `by`: 'owner' (asked in a message) or 'agent'.
-function start({ host, request, by, taskId = null }) {
+// `url` and `bill` for a bill from the inbox (agent.js, payBill).
+function start({ host, request, by, taskId = null, url = null, bill = null }) {
   const h = String(host || '').toLowerCase().replace(/^www\./, '');
   if (!HOST.test(h)) return { error: 'not a shop address', code: 400 };
   const req = prompts.text(request, 1500);
   if (!req) return { error: 'what to buy is missing', code: 400 };
   if (purchases.list().some((p) => ['preparing', 'ordering'].includes(p.status))) return { error: 'another purchase is in progress', code: 409 };
-  const p = purchases.create({ host: h, request: req, by, taskId, status: 'preparing', shots: [], orderShots: [] });
+  const p = purchases.create({ host: h, request: req, by, taskId, status: 'preparing', shots: [], orderShots: [], ...(bill && { bill: { ...bill, url } }) });
   log.info(`purchase started id=${p.id}`, `host=${h}`, `by=${by}`);
   prepare(p.id);
   return { purchase: publicPurchase(p) };
@@ -282,14 +326,23 @@ async function prepare(id) {
   p = purchases.update(id, { ...fields, code: null });
   log.info(`purchase prepared id=${id}`, `status=${p.status}`, `shots=${(p.shots || []).length}`);
 
-  const title = `קנייה ב-${p.host}`;
+  const title = p.bill ? `תשלום ל${p.bill.payee || p.host}` : `קנייה ב-${p.host}`;
   if (p.status === 'ready') {
     agent.createAction({
       kind: 'purchase',
       title,
       why: p.summary.message || p.request,
       taskId: p.taskId,
-      payload: { purchaseId: id, host: p.host, newShop: !knownHosts().includes(p.host), request: p.request, items: p.summary.items, shipping: p.summary.shipping, total: p.summary.total, currency: p.summary.currency, shots: p.shots },
+      payload: {
+        purchaseId: id, host: p.host, newShop: !knownHosts().includes(p.host), request: p.request,
+        items: p.summary.items, shipping: p.summary.shipping, total: p.summary.total, currency: p.summary.currency, shots: p.shots,
+        ...(p.bill && {
+          bill: {
+            from: p.bill.from, subject: p.bill.subject, payee: p.bill.payee, invoice: p.bill.invoice,
+            amountInMail: p.bill.amount, currency: p.bill.currency, due: p.bill.due, mismatch: p.bill.mismatch,
+          },
+        }),
+      },
     });
   } else if (p.status === 'needs_login') {
     agent.createAction({ kind: 'purchase_login', title, why: `כדי לקנות ב-${p.host} צריך להתחבר לחשבון שלך שם.`, taskId: p.taskId, payload: { purchaseId: id, host: p.host } });
@@ -383,4 +436,4 @@ function dismiss(action) {
   if (p && ['ready', 'needs_login', 'needs_code', 'failed'].includes(p.status)) purchases.update(p.id, { status: 'dismissed' });
 }
 
-module.exports = { start, approve, dismiss, shotPath, knownHosts, publicPurchase, purchases, HOST };
+module.exports = { start, approve, dismiss, shotPath, knownHosts, cardReady, hasThread, publicPurchase, purchases, HOST };
