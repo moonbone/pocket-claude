@@ -1,4 +1,7 @@
 require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
+// The card and shipping details for purchases (purchases.js) live apart from
+// the tokens, outside the repository, readable by the owner only.
+require('dotenv').config({ path: process.env.PC_PURCHASE_ENV || require('path').join(require('os').homedir(), '.config', 'pocket-claude', 'purchase.env'), quiet: true });
 
 const crypto = require('crypto');
 const fs = require('fs');

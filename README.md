@@ -51,7 +51,7 @@ with its own tools, and no run has both untrusted text (mail, invitations, web)
 and a way out (send, WebSearch): the lists are in `server/src/agent-tools.js`,
 the design in `docs/agent-design.md`.
 
-In the beta, the assistant is also the front door for voice: whatever you say
+The assistant is also the front door for voice: whatever you say
 to the phone's assistant or the watch goes to it, and a short routing step
 hands what the quick voice helper does best (the calendar, a quick question,
 the coffee machine, work on the computer) to that helper, which answers at once.
@@ -88,7 +88,7 @@ npm start
 
 ## Beta
 
-A beta of the server and of both apps runs next to the stable ones, at the same
+A beta of the server and of both apps can run next to the stable ones, at the same
 address: nothing new to forward.
 
 - **Server.** The stable server passes `/pc/beta/api/*` to a beta server on

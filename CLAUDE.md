@@ -13,13 +13,10 @@ and what's easy to get wrong.
 - `pocket-stt.service` (from `stt/`): our own speech-to-text on 127.0.0.1:8789, bearer
   `STT_TOKEN`. Voice commands and meetings go there. Never send pocket audio to
   `~/git/transcriber` (another project).
-- `pocket-claude-beta.service` (from the `agentic-assistant` worktree,
-  `~/git/pocket-claude-beta/server`): the beta server, `src/beta.js`, on
-  127.0.0.1:8798. The stable server passes `/pc/beta/api/*` to it (`proxy.js`), and
-  it passes everything but `/agent` back to the stable server. It reads the stable
-  `.env` (`PC_ENV_FILE`) and has its own `data/` and `logs/`. Restart it after a
-  change there; the stable server stays on `main` in this checkout and is not
-  restarted for beta work. Locally: `curl -H "Authorization: Bearer $POCKET_TOKEN" http://127.0.0.1:8788/pc/beta/api/agent`.
+- A beta (`src/beta.js`, `pocket-claude-beta.service`, run from a worktree on 127.0.0.1:8798,
+  reached through `/pc/beta/api` and the `beta` build type of the apps) is how a big
+  change was tried next to the stable one. None runs now: the agent went into `main`
+  on 2026-11-23. To bring one back, see README → Beta.
 - Data lives in `server/data/<kind>/<id>.json` (gitignored): tasks, reviews,
   inbox-scans, inbox-proposals, meetings, commands, keep-lists. `Store` in `jobs.js`.
 - Reachable from outside through CloudFront (`/pc/*`, see README → Auth). Calling
@@ -52,8 +49,8 @@ anything that sends or shares must never meet in one run:
 | Inbox scan (07:55, 17:55) | Gmail read only, nothing else | `inbox.js` `SCAN_TOOLS` |
 | Agent: calendar observer | Calendar `list_events` and `list_calendars` only; the digest's events are read from what they returned | `agent-tools.js` |
 | Agent: planner | none at all (it reads mail-derived proposals and the calendar digest) | `agent-tools.js` |
-| Agent: voice router (beta) | none at all: it reads only the owner's transcribed words and picks the quick helper, the agent or both | `agent-tools.js`, `voice.js` |
-| Agent: purchase, preparing (beta) | Chrome page tools on the one shop's host only (`browser.js`); shipping and login placeholders, no card | `purchases.js` |
+| Agent: voice router | none at all: it reads only the owner's transcribed words and picks the quick helper, the agent or both | `agent-tools.js`, `voice.js` |
+| Agent: purchase, preparing | Chrome page tools on the one shop's host only (`browser.js`); shipping and login placeholders, no card | `purchases.js` |
 | Agent: purchase, ordering, after the owner approved the screenshots | the same, plus the card placeholders | `purchases.js` |
 | Agent: research worker | WebSearch only; the server builds the prompt from the task, never from the planner's text | `agent-tools.js` |
 | Agent: draft-reply worker | Gmail `get_thread`, held to the one thread; the recipient is read from what it returned | `agent-tools.js` |
@@ -84,7 +81,7 @@ read-only tools only.
   scan and stores proposals. The phone asks every 15 minutes for the current slot's
   scan and notifies once per scan; the notification opens the screen where each
   proposal is added or dismissed. `POST /inbox/scans?force=1` scans now.
-- **The agent** (`agent.js`, `agent-prompts.js`, `agent-actions.js`, `agent-routes.js`,
+- **The agent** (`agent.js`, `agent-prompts.js`, `agent-actions.js`, `agent-routes.js`, `voice.js`, `purchases.js`, `browser.js`,
   `backend.js`; `ui/AgentScreen.kt`; contract in `docs/agent-design.md`): cycles at
   `PC_AGENT_SLOTS`, on "Run now" and on a message from the owner. A cycle is
   observer → planner → workers. Tasks, reminders, notes and research happen without
