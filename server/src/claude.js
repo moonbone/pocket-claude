@@ -88,6 +88,7 @@ const CALENDAR_RULES = [
   '- School-related events (anything about school, needing to be there, school activities): set the event time to 7:00am (school starts at 8am), and add two notifications/reminders: one the day before, and one at the event time.',
   '- Homework-related events: schedule the event on the day BEFORE the due date, at around 5:00pm — homework gets done the evening before it is due. Never place a homework event on the due date itself. Add a notification at the event time.',
   '- For any other kind of event, use your judgment for a sensible time and reminder(s) based on context.',
+  '- Before creating an event, look in the calendar (list_events for that day, or search_events) for one about the same thing: the same activity on the same date, even if it is worded differently or at a slightly different time. Never create a second one. If you can update events, add the new details to the existing one with update_event (in its description, or fix its time) and say so; if you can not, leave it as it is and say in your reply that it is already in the calendar.',
   `- Create events in the ${TIMEZONE} timezone.`,
 ].join('\n');
 
