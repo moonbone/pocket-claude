@@ -25,6 +25,11 @@ const log = require('./logger');
 // passed on untouched), so nothing on a screen can become "what the owner
 // told the agent".
 //
+// In the beta the quick helper is the stable server's, over loopback
+// (PC_UPSTREAM). As part of the one server (index.js) it is called in the
+// same process (useLocalQuick), and a screen request falls through to
+// index.js's own routes.
+//
 // The endpoints are the stable server's (POST /commands, POST /voice,
 // GET /commands/:id), with two more fields on a command: `route` and
 // `agentRun`, the agent's cycle that will answer.
@@ -114,8 +119,16 @@ async function route(text) {
   }
 }
 
-// The stable server's voice helper, on the owner's words. → its finished command.
+let localQuick = null;
+
+// index.js: `fn(text, lang)` → the quick helper's answer ({ speak, reply, sessionId?, sessionUrl? }).
+function useLocalQuick(fn) {
+  localQuick = fn;
+}
+
+// The voice helper, on the owner's words. → its finished command.
 async function quick(text, lang) {
+  if (localQuick) return { status: 'done', ...(await localQuick(text, lang)) };
   const { status, json } = await upstream('POST', '/commands', { body: { text, lang } });
   if (status !== 202) throw new Error(`the quick helper answered ${status}: ${json.error || ''}`);
   const deadline = Date.now() + QUICK_DEADLINE_MS;
@@ -260,8 +273,9 @@ function amplify(buf, start, end, db) {
 
 const router = express.Router();
 
-router.post('/commands', express.json({ limit: '1mb' }), async (req, res) => {
-  // With the screen: the stable server's, as before.
+router.post('/commands', express.json({ limit: '1mb' }), async (req, res, next) => {
+  // With the screen: the helper's own route, as before (index.js's, or the stable server's).
+  if (req.body?.screen && !UPSTREAM) return next();
   if (req.body?.screen) {
     const { status, json } = await upstream('POST', '/commands', { body: req.body }).catch((err) => ({ status: 502, json: { error: err.message } }));
     return res.status(status).json(json);
@@ -271,13 +285,14 @@ router.post('/commands', express.json({ limit: '1mb' }), async (req, res) => {
   res.status(202).json(start({ text: text.slice(0, 4000), lang: req.body.lang }));
 });
 
-router.post('/voice', express.raw({ type: Object.keys(AUDIO_TYPES), limit: '10mb' }), async (req, res) => {
+router.post('/voice', express.raw({ type: Object.keys(AUDIO_TYPES), limit: '10mb' }), async (req, res, next) => {
   const type = (req.get('content-type') || '').split(';')[0].trim();
   const ext = AUDIO_TYPES[type];
   if (!ext || !Buffer.isBuffer(req.body) || !req.body.length) {
     return res.status(415).json({ error: `send audio as one of ${Object.keys(AUDIO_TYPES).join(', ')}` });
   }
   const lang = String(req.query.lang || 'he');
+  if (req.query.screen && !UPSTREAM) return next();
   if (req.query.screen) {
     const query = new URLSearchParams({ lang, screen: String(req.query.screen) });
     const { status, json } = await upstream('POST', `/voice?${query}`, { body: req.body, type }).catch((err) => ({ status: 502, json: { error: err.message } }));
@@ -304,4 +319,4 @@ router.get('/commands/:id', (req, res, next) => {
   res.json(cmd);
 });
 
-module.exports = { router, routerPrompt, parseRoute };
+module.exports = { router, useLocalQuick, routerPrompt, parseRoute };

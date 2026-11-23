@@ -64,6 +64,13 @@ app.get('/pc/api/health', (req, res) => res.json({ ok: true, auth: req.auth }));
 // The agent (agent.js); its routes check nothing more than the auth above.
 app.use('/pc/api/agent', require('./agent-routes'));
 
+// Spoken requests go to the agent first, which hands what the quick helper
+// does best to assist() here (voice.js). A request with the shared screen, or
+// a meeting action item, falls through to the routes below as before.
+const voice = require('./voice');
+voice.useLocalQuick((text, lang) => assist({ text, lang, source: 'voice' }));
+app.use('/pc/api', voice.router);
+
 // A JWT good for a day. Only with POCKET_TOKEN itself (not a JWT, so one can't
 // renew itself), and only from the home LAN, never through CloudFront.
 app.post('/pc/api/auth/token', (req, res) => {
