@@ -31,6 +31,13 @@ router.post('/runs', (req, res) => {
   res.status(202).json(run);
 });
 
+// Tidies memory and sums up the conversation now, instead of at the next tidy day.
+router.post('/tidy', (req, res) => {
+  const { run, error, code } = agent.tidyNow();
+  if (error) return res.status(code).json({ error });
+  res.status(202).json(run);
+});
+
 router.get('/runs/:id', (req, res) => {
   const run = agent.runs.get(req.params.id);
   if (!run) return res.status(404).json({ error: 'no such run' });

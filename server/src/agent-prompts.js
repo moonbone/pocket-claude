@@ -363,6 +363,8 @@ function plannerPrompt(c) {
     c.digest ? JSON.stringify(c.digest) : '(the calendar could not be read this time)',
     '--- INBOX PROPOSALS (from email, waiting for the owner) ---',
     ...json(c.proposals),
+    '--- EARLIER CONVERSATION, SUMMED UP ---',
+    c.digest || '(none)',
     '--- MEMORY ---',
     ...json(c.memory),
     '--- WAITING FOR APPROVAL ---',
@@ -684,6 +686,57 @@ function parseDraft(raw, messages) {
   return { messageId: message.id, to: [to], subject: line(message.subject, 300), body, why: line(parsed.why, 500) };
 }
 
+// --- Tidying memory ---
+
+function tidyPrompt(c) {
+  const json = (items) => (items.length ? items.map((i) => JSON.stringify(i)) : ['(none)']);
+  return [
+    "You are the owner's personal assistant, tidying your own notes. Twice a week you go over what",
+    'you remember about the owner and the conversation since last time.',
+    '',
+    dateContext(),
+    '',
+    '1. MEMORY: entries you saved from what the owner told you. Remove an entry that is no longer',
+    '   true or useful: an event or appointment whose date has passed, a one-off instruction that was',
+    '   done, something a newer entry or the conversation corrected. Merge entries that say the same',
+    '   thing: rewrite one, remove the others. Keep everything that is still true and may matter',
+    '   (people, preferences, standing instructions). When unsure, keep it. In a rewrite, copy names,',
+    '   numbers, addresses and links exactly as they were: the server rejects anything new.',
+    '2. Sum up the conversation: the earlier summary plus what was said since. What the owner asked',
+    '   for, what was done, what is still open or waiting, decisions and preferences that came up.',
+    '   Leave out what is finished and no longer matters. Short: at most about 15 lines, in Hebrew.',
+    '',
+    'Reply with ONLY a JSON object, no code fence:',
+    '{"remove": [{"id": "...", "why": "a few words"}], "update": [{"id": "...", "text": "..."}],',
+    ' "digest": "the summary", "note": "one or two sentences for the owner, in Hebrew, on what you tidied; empty if nothing"}',
+    '',
+    UNTRUSTED,
+    '',
+    '--- MEMORY ---',
+    ...json(c.memory),
+    '--- EARLIER SUMMARY ---',
+    c.digest || '(none)',
+    '--- CONVERSATION SINCE (oldest first) ---',
+    ...json(c.conversation),
+    '--- END ---',
+  ].join('\n');
+}
+
+// → { remove: [{ id, text, why }], update: [{ id, text }], digest, note }.
+// Only existing ids; a rewrite must be grounded in the old entries and the
+// owner's own words, like any memory entry.
+function parseTidy(raw, ctx) {
+  const parsed = parseJson(raw);
+  const seen = new Set();
+  const remove = array(parsed.remove)
+    .filter((r) => typeof r?.id === 'string' && ctx.ids.has(r.id) && !seen.has(r.id) && seen.add(r.id))
+    .map((r) => ({ id: r.id, why: line(r.why, 120) }));
+  const update = array(parsed.update)
+    .map((u) => ({ id: u?.id, text: line(u?.text, 300) }))
+    .filter((u) => typeof u.id === 'string' && ctx.ids.has(u.id) && !seen.has(u.id) && u.text && grounded(u.text, ctx.ownerText) && seen.add(u.id));
+  return { remove, update, digest: text(parsed.digest, 3000), note: line(parsed.note, 400) };
+}
+
 // --- Bill worker ---
 
 function billPrompt(proposal) {
@@ -842,6 +895,7 @@ module.exports = {
   researchPrompt, parseResearch,
   draftReplyPrompt, parseDraft, threadMessages,
   billPrompt, parseBill, baseDomain,
+  tidyPrompt, parseTidy,
   executorPrompt, parseExecution, toolArguments,
   subjectText, bodyText, line, text, addressesIn, GMAIL_ID,
   localParts, localTime, localDate, localStamp, parseLocal,

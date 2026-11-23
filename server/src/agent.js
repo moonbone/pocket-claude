@@ -43,6 +43,11 @@ const DEPARTURE_AFTER = (process.env.PC_AGENT_DEPARTURE_AFTER || '15:00').split(
 const DEPARTURE_FRESH_MS = 30 * 60000;
 const MAX_PLACES = 20;
 const MAX_MEMORY = envInt('PC_AGENT_MAX_MEMORY', 40);
+// Twice a week, at the evening slot, the agent tidies its memory and sums up
+// the conversation (tidy). Local weekdays, 0 = Sunday.
+const TIDY_DAYS = new Set((process.env.PC_AGENT_TIDY_DAYS || '0,3').split(',').map(Number).filter((d) => d >= 0 && d <= 6));
+const TIDY_FROM_HOUR = 19;
+const TIDY_FEED = 80;
 // Reminders waiting to fire, all together: each is a timer here and an alarm on the phone.
 const MAX_SCHEDULED = envInt('PC_AGENT_MAX_SCHEDULED_REMINDERS', 50);
 // A card nobody answered for this long is dismissed: what it answers has moved on.
@@ -443,7 +448,71 @@ async function applyPlan(run, plan, { open, proposals, departure }) {
   return done;
 }
 
+// --- Tidying ---
+
+function tidyDue(now) {
+  const p = prompts.localParts(now);
+  const weekday = new Date(Date.UTC(p.year, p.month - 1, p.day)).getUTCDay();
+  return TIDY_DAYS.has(weekday) && p.hour >= TIDY_FROM_HOUR && getState().tidyDate !== prompts.localDate(now);
+}
+
+// Memory entries that are past (an event that happened) go, ones that say
+// the same thing are merged, and the conversation since the last time is
+// summed up into `digest`, which every later plan reads. No tools; the server
+// applies only removals and rewrites of existing entries, and a rewrite only
+// with what the owner wrote (grounded()). → a summary line.
+async function tidy(run) {
+  const st = getState();
+  const since = st.tidyAt || '';
+  const entries = memory.list().reverse();
+  const talk = sortedFeed().filter((i) => ['owner', 'reply', 'brief', 'note'].includes(i.kind) && i.at > since).slice(-TIDY_FEED);
+  const raw = await runClaude({
+    prompt: prompts.tidyPrompt({
+      memory: entries.map((m) => ({ id: m.id, saved: prompts.localDate(new Date(m.at)), text: m.text })),
+      digest: st.digest || '',
+      conversation: talk.map((i) => ({ at: prompts.localStamp(new Date(i.at)), kind: i.kind, text: clip(i.text, 600) })),
+    }),
+    ...PLANNER_RUN,
+    timeout: 600000,
+  });
+  const ownerText = [...entries.map((m) => m.text), ...talk.filter((i) => i.kind === 'owner').map((i) => i.text)].join('\n');
+  const result = prompts.parseTidy(raw, { ids: new Set(entries.map((m) => m.id)), ownerText });
+  const before = new Map(entries.map((m) => [m.id, m.text]));
+  for (const r of result.remove) {
+    r.text = before.get(r.id);
+    memory.remove(r.id);
+  }
+  for (const u of result.update) memory.update(u.id, { text: u.text });
+  state.update(STATE, { digest: result.digest || st.digest || '', tidyDate: prompts.localDate(new Date()), tidyAt: new Date().toISOString() });
+  const changed = result.remove.length + result.update.length;
+  log.info(`agent tidy run=${run.id}`, `removed=${result.remove.length}`, `updated=${result.update.length}`, `digest=${(result.digest || '').length}`);
+  if (result.note || changed) {
+    const lines = [
+      result.note,
+      ...result.remove.map((r) => `• נמחק: ${r.text}${r.why ? ` (${r.why})` : ''}`),
+      ...result.update.map((u) => `• עודכן: ${u.text}`),
+    ].filter(Boolean);
+    addFeed({ kind: 'note', title: 'סדר בזיכרון', text: lines.join('\n'), notify: changed > 0 });
+  }
+  return `tidy: removed ${result.remove.length}, updated ${result.update.length}`;
+}
+
+function tidyNow() {
+  if (current) return { error: 'a cycle is running', code: 409 };
+  return { run: publicRun(requestCycle('tidy')) };
+}
+
 async function runCycle(run) {
+  if (run.kind === 'tidy') {
+    try {
+      const summary = await tidy(run);
+      runs.update(run.id, { status: 'done', finished: new Date().toISOString(), summary });
+    } catch (err) {
+      log.error(`agent tidy run=${run.id} failed`, err);
+      runs.update(run.id, { status: 'error', finished: new Date().toISOString(), error: err.message.slice(0, 300), summary: 'failed' });
+    }
+    return;
+  }
   const started = Date.now();
   const message = run.kind === 'message';
   // The owner's messages this cycle answers: all not answered yet, up to now.
@@ -499,6 +568,7 @@ async function runCycle(run) {
         canPay: payable.has(p.id) || undefined,
       })),
       memory: memory.list().reverse().map((m) => m.text),
+      digest: getState().digest || '',
       actions: pendingNow.map(actionSummary),
       reminders: scheduledReminders().map((r) => ({
         ...(r.place
@@ -553,7 +623,17 @@ async function runCycle(run) {
     if (message && !plan.reply) log.error(`agent plan run=${run.id} has no reply to the owner`);
 
     const done = await applyPlan(run, plan, { open, proposals, departure });
+    // The evening slot of a tidy day also tidies, after its own work.
+    let tidied = null;
+    if (run.kind === 'slot' && tidyDue(new Date())) {
+      try {
+        tidied = await tidy(run);
+      } catch (err) {
+        log.error(`agent tidy run=${run.id} failed`, err);
+      }
+    }
     const summary = [
+      tidied,
       plan.brief && (departure ? 'departure' : 'brief'),
       plan.reply && 'reply',
       ...Object.entries(done).filter(([, n]) => n).map(([k, n]) => `${k} ${n}`),
@@ -767,6 +847,6 @@ function start() {
 module.exports = {
   LIMITS, MAX_EXECUTED_PER_DAY,
   actions, addFeed, createAction, publicAction, publicRun, publicFeed,
-  runs, start, status, postMessage, noteQuickRequest, noteQuickReply, setPlaces, departed, placeReminderFired, runNow, setEnabled, dismissReminder, deleteMemory,
+  runs, start, status, postMessage, noteQuickRequest, noteQuickReply, setPlaces, departed, placeReminderFired, tidyNow, runNow, setEnabled, dismissReminder, deleteMemory,
   parseSlots, slotTimes,
 };

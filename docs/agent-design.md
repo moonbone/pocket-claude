@@ -168,6 +168,16 @@ which `beta.js` loads at start.
 Screenshots: `GET /agent/purchases/:id/shots/:name` (PNG/JPEG). Chrome must be
 open on the computer with the Claude extension connected.
 
+## Tidying memory
+
+On `PC_AGENT_TIDY_DAYS` (default Sunday and Wednesday, `0,3`), the evening
+slot also tidies: a run with no tools goes over the memory and the
+conversation since last time. It may remove entries that are past or done,
+and rewrite one to merge others (only with what the owner wrote, like any
+memory entry), and it writes `digest`, a short summary of the conversation
+that every later plan reads. A note on the feed says what it removed and
+changed. `POST /agent/tidy` runs it now.
+
 ## Where the tasks are
 
 The agent never opens the task files. It goes through `server/src/backend.js`:
