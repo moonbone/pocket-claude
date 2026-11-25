@@ -398,6 +398,8 @@ private fun MessageBubble(message: TaskMessage) {
             Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!mine) Icon(Icons.Default.AutoAwesome, null, Modifier.size(18.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    // Research the assistant did on its own, apart from the replies in this conversation.
+                    if (message.from == "agent") Text("Assistant's research", style = MaterialTheme.typography.labelMedium)
                     // Long press selects, so a reply or part of it can be copied.
                     SelectionContainer { Text(linkified(message.text), style = MaterialTheme.typography.bodyMedium) }
                 }

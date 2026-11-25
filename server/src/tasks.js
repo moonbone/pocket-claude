@@ -35,10 +35,18 @@ function addMessage(id, from, text, fields = {}) {
   return tasks.update(id, { ...fields, thread });
 }
 
+// What the agent found on the web for this task (agent.js, research), kept in
+// the task's own thread so it isn't lost in the agent's feed. It starts no
+// reply: the owner wrote nothing.
+function addAgentNote(id, text) {
+  if (!tasks.get(id)) return null;
+  return addMessage(id, 'agent', text);
+}
+
 // The thread as the prompt shows it: the last messages, oldest first.
 function threadLines(task) {
   return (task.thread || []).slice(-PROMPT_MESSAGES)
-    .map((m) => `[${m.at}] ${m.from === 'owner' ? 'OWNER' : 'YOU'}: ${m.text}`);
+    .map((m) => `[${m.at}] ${m.from === 'owner' ? 'OWNER' : m.from === 'agent' ? 'YOU (web research by the assistant)' : 'YOU'}: ${m.text}`);
 }
 
 // Picks the editable fields out of a request body; null if one is invalid.
@@ -257,4 +265,4 @@ function postMessage(id, text) {
   return task;
 }
 
-module.exports = { tasks, reviews, taskFields, startReview, postMessage, parseReview, parseReply };
+module.exports = { tasks, reviews, taskFields, startReview, postMessage, addAgentNote, parseReview, parseReply };

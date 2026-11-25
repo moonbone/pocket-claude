@@ -217,6 +217,16 @@ app.post('/pc/api/meetings/:id/actions/:n', (req, res) => {
   res.status(202).json(cmd);
 });
 
+// The agent's research on a task, into its thread (backend.js, for a beta
+// server that reaches the tasks over HTTP).
+app.post('/pc/api/tasks/:id/agent-notes', express.json(), (req, res) => {
+  const text = typeof req.body?.text === 'string' ? req.body.text.trim().slice(0, 4000) : '';
+  if (!text) return res.status(400).json({ error: 'text is required' });
+  const task = require('./tasks').addAgentNote(req.params.id, text);
+  if (!task) return res.status(404).json({ error: 'no such task' });
+  res.status(201).json(task);
+});
+
 app.get('/pc/api/tasks', (req, res) => {
   res.json(tasks.list());
 });

@@ -47,6 +47,7 @@ const MAX_MEMORY = envInt('PC_AGENT_MAX_MEMORY', 40);
 // the conversation (tidy). Local weekdays, 0 = Sunday.
 const TIDY_DAYS = new Set((process.env.PC_AGENT_TIDY_DAYS || '0,3').split(',').map(Number).filter((d) => d >= 0 && d <= 6));
 const TIDY_FROM_HOUR = 19;
+const RESEARCH_AGAIN_DAYS = envInt('PC_AGENT_RESEARCH_AGAIN_DAYS', 7);
 const TIDY_FEED = 80;
 // Reminders waiting to fire, all together: each is a timer here and an alarm on the phone.
 const MAX_SCHEDULED = envInt('PC_AGENT_MAX_SCHEDULED_REMINDERS', 50);
@@ -285,6 +286,12 @@ async function research(run, task) {
   log.info(`agent research run=${run.id}`, `task=${task.id}`, `chars=${result.length}`, `ms=${Date.now() - started}`);
   if (!result) return 0;
   addFeed({ kind: 'work', title: task.title, text: result, taskId: task.id });
+  // In the task itself too, where the owner works on it; the feed scrolls on.
+  try {
+    await backend.addTaskNote(task.id, result);
+  } catch (err) {
+    log.error(`agent research run=${run.id} task=${task.id}: not added to the task`, err);
+  }
   return 1;
 }
 
@@ -531,7 +538,14 @@ async function runCycle(run) {
     const researchable = new Set(open.filter((t) => {
       // The owner's own, or one of the agent's that the owner has since made
       // theirs (rewriting its title or notes sets `by` to null).
-      return t.by !== 'agent' && (!agentTasks.get(t.id) || t.by === null);
+      if (t.by === 'agent' || (agentTasks.get(t.id) && t.by !== null)) return false;
+      // Not again within a week of the last research in its thread, unless the
+      // owner wrote on it since: the same search mostly finds the same things.
+      const thread = t.thread || [];
+      const last = [...thread].reverse().find((m) => m.from === 'agent');
+      if (!last) return true;
+      const ownerSince = thread.some((m) => m.from === 'owner' && m.at > last.at);
+      return ownerSince || Date.now() - Date.parse(last.at) > RESEARCH_AGAIN_DAYS * 86400000;
     }).map((t) => t.id));
     const pendingNow = openActions();
     const drafted = new Set(pendingNow.filter((a) => a.kind === 'email_reply').map((a) => a.payload.threadId));

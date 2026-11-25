@@ -33,6 +33,7 @@ const remote = {
   createTask: ({ title, notes }) => call('POST', '/tasks', { title, notes, by: 'agent' }),
   listProposals: () => call('GET', '/inbox/proposals'),
   adoptProposal: (id) => call('POST', `/inbox/proposals/${encodeURIComponent(id)}/add?by=agent`),
+  addTaskNote: (id, text) => call('POST', `/tasks/${encodeURIComponent(id)}/agent-notes`, { text }),
 };
 
 const local = {
@@ -47,6 +48,11 @@ const local = {
   },
   async listProposals() {
     return require('./inbox').pending();
+  },
+  async addTaskNote(id, text) {
+    const task = require('./tasks').addAgentNote(id, text);
+    if (!task) throw new Error('no such task');
+    return task;
   },
   async adoptProposal(id) {
     const result = require('./inbox').decide(id, 'added', 'agent');
