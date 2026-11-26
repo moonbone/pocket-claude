@@ -533,7 +533,12 @@ async function runCycle(run) {
   const departure = pending && Date.now() - Date.parse(pending.at) < DEPARTURE_FRESH_MS ? pending : null;
   try {
     prune();
-    const [taskList, proposalList, digest] = await Promise.all([backend.listTasks(), backend.listProposals(), observe(run.id)]);
+    const [taskList, allProposals, digest] = await Promise.all([backend.listTasks(), backend.listProposals(), observe(run.id)]);
+    // An email that already has a task, open or done (its notes link the
+    // thread), is not proposed again: an old duplicate proposal once brought
+    // back a bill the owner had already paid.
+    const linked = taskList.map((t) => String(t.notes || '')).join('\n');
+    const proposalList = allProposals.filter((p) => !p.threadId || !linked.includes(`#all/${p.threadId}`));
     const open = taskList.filter((t) => t.status !== 'done').slice(0, PROMPT_TASKS);
     const researchable = new Set(open.filter((t) => {
       // The owner's own, or one of the agent's that the owner has since made
