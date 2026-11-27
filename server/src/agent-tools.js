@@ -44,7 +44,23 @@ const OBSERVER_RUN = {
 // The planner reads everything (tasks, the digest, inbox proposals that were
 // written from mail, memory, the feed) and so may do nothing at all: no tool,
 // no connector. Its only output is a JSON plan the server validates and acts on.
-const PLANNER_RUN = { tools: [], allowedTools: [], calendar: false };
+//
+// It may read the calendar itself, though: the observer gives it a window, and
+// the owner asks about anything ("when is the Hanukkah party?"). Reading the
+// owner's own calendar sends nothing anywhere, so it is no way out; the events
+// it reads are taken from the guard's log like the observer's, so an
+// event_update can name one. Not: create_event, update_event (approval cards),
+// suggest_time (nothing it needs), delete_event, respond_to_event.
+const PLANNER_READS = [CALENDAR_TOOLS.list, CALENDAR_TOOLS.search, CALENDAR_TOOLS.get, CALENDAR_TOOLS.listCalendars];
+const PLANNER_RUN = {
+  tools: [],
+  allowedTools: PLANNER_READS,
+  calendar: true,
+  guard: Object.fromEntries(PLANNER_READS.map((t) => [t, { max: 8 }])),
+};
+
+// Tidying memory (agent.js, tidy): memory and the conversation only. No tools.
+const TIDY_RUN = { tools: [], allowedTools: [], calendar: false };
 
 // Routing a spoken request (voice.js): it reads only the owner's transcribed
 // words and answers which helper gets them. No tool and no connector: it has
@@ -106,4 +122,4 @@ const executorRun = (kind, args) => ({
   guard: { [EXECUTOR_TOOLS[kind]]: { exact: args, max: 1 } },
 });
 
-module.exports = { OBSERVER_RUN, PLANNER_RUN, ROUTER_RUN, RESEARCH_RUN, draftReplyRun, billRun, executorRun, EXECUTOR_TOOLS };
+module.exports = { OBSERVER_RUN, PLANNER_RUN, TIDY_RUN, ROUTER_RUN, RESEARCH_RUN, draftReplyRun, billRun, executorRun, EXECUTOR_TOOLS };

@@ -45,7 +45,7 @@ Each step is its own sandboxed `runClaude` (a sub-agent with its own tools):
 |---|---|---|---|
 | Calendar observer | the calendar, next 48h | Calendar `list_events` and `list_calendars` only | which events matter, conflicts, things to prepare. The events themselves (title, time, calendar, guests) are taken from what `list_events` returned |
 | Mail | nothing new: the pending inbox proposals of the existing scan (Gmail read only) | none | none |
-| Planner | open tasks, calendar digest, pending proposals, memory, pending actions, upcoming reminders, recent feed, the owner's message if there is one | **none** (`tools: []`) | a JSON plan |
+| Planner | open tasks, calendar digest, pending proposals, memory, pending actions, upcoming reminders, recent feed, the owner's message if there is one | Calendar read only (list, search, get), a few calls under the guard; the events it reads count like the observer's | a JSON plan |
 | Worker `research` (≤2 per cycle together with drafts) | one task, by id. Only the owner's own: a task the agent made is marked `by: 'agent'` and is not researched until the owner rewrites its title or notes, and the notes of a task that came from mail are left out | WebSearch only | a result for the feed |
 | Worker `draft_reply` | one mail thread, by the thread id of an inbox proposal | Gmail `get_thread`, on that thread only | a proposed reply → an approval card. The recipient is the sender of the answered message as Gmail returned it, not what the draft says |
 | Executor (only after approval) | the approved arguments, nothing else | exactly one write tool, one call, exactly those arguments | the action's result, decided from the guard's log |

@@ -226,7 +226,7 @@ function digestEvent(e, calendarId) {
 function calendarEvents(responses) {
   const events = new Map();
   for (const r of responses) {
-    if (!String(r.tool).endsWith('__list_events')) continue;
+    if (!/__(list_events|search_events|get_event)$/.test(String(r.tool))) continue;
     let parsed;
     try {
       parsed = JSON.parse(r.response);
@@ -234,7 +234,8 @@ function calendarEvents(responses) {
       continue;
     }
     const calendarId = typeof r.input?.calendarId === 'string' && CALENDAR_ID.test(r.input.calendarId) ? r.input.calendarId : 'primary';
-    for (const e of array(parsed?.events)) {
+    // list_events and search_events answer with { events }, get_event with the event itself.
+    for (const e of parsed?.events ? array(parsed.events) : [parsed]) {
       const event = digestEvent(e, calendarId);
       if (event && !events.has(event.id)) events.set(event.id, event);
     }
@@ -279,7 +280,10 @@ function plannerPrompt(c) {
     '',
     dateContext(),
     '',
-    'You have no tools. You answer with a plan, and the server carries it out:',
+    'You can read the calendar yourself (list_events, search_events, get_event, list_calendars; a few',
+    'calls, read only) when the owner asks about something not in the calendar below, or to check',
+    'something before you propose it. You have no other tools. You answer with a plan, and the',
+    'server carries it out:',
     '- Inside (done without asking): notes in the feed, new tasks, adopting inbox proposals as',
     '  tasks, reminders, research on a task (the server searches the web for it), drafting a',
     '  reply to an inbox email (the server reads the thread and drafts it).',

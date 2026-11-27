@@ -48,7 +48,7 @@ anything that sends or shares must never meet in one run:
 | Reply on a task | the list in `task-tools.js`: Gmail read + drafts (no send/reply/forward), Calendar read/create/update, Docs/Drive read/create/edit (no share/trash), Dropbox read only, WebSearch | `tasks.js` `runReply` |
 | Inbox scan (07:55, 17:55) | Gmail read only, nothing else | `inbox.js` `SCAN_TOOLS` |
 | Agent: calendar observer | Calendar `list_events` and `list_calendars` only; the digest's events are read from what they returned | `agent-tools.js` |
-| Agent: planner | none at all (it reads mail-derived proposals and the calendar digest) | `agent-tools.js` |
+| Agent: planner | Calendar read only (list, search, get, list calendars), held by the guard to a few calls; nothing that writes or sends (it reads mail-derived proposals) | `agent-tools.js` |
 | Agent: voice router | none at all: it reads only the owner's transcribed words and picks the quick helper, the agent or both | `agent-tools.js`, `voice.js` |
 | Agent: purchase, preparing | Chrome page tools on the one shop's host only (`browser.js`); shipping and login placeholders, no card | `purchases.js` |
 | Agent: purchase, ordering, after the owner approved the screenshots | the same, plus the card placeholders | `purchases.js` |

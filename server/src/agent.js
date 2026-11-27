@@ -2,7 +2,7 @@ const { runClaude } = require('./claude');
 const { Store } = require('./jobs');
 const backend = require('./backend');
 const prompts = require('./agent-prompts');
-const { billRun, OBSERVER_RUN, PLANNER_RUN, RESEARCH_RUN, draftReplyRun } = require('./agent-tools');
+const { billRun, OBSERVER_RUN, PLANNER_RUN, TIDY_RUN, RESEARCH_RUN, draftReplyRun } = require('./agent-tools');
 const log = require('./logger');
 
 // The agent: a few times a day (and whenever the owner writes to it) it reads
@@ -481,7 +481,7 @@ async function tidy(run) {
       digest: st.digest || '',
       conversation: talk.map((i) => ({ at: prompts.localStamp(new Date(i.at)), kind: i.kind, text: clip(i.text, 600) })),
     }),
-    ...PLANNER_RUN,
+    ...TIDY_RUN,
     timeout: 600000,
   });
   const ownerText = [...entries.map((m) => m.text), ...talk.filter((i) => i.kind === 'owner').map((i) => i.text)].join('\n');
@@ -612,14 +612,18 @@ async function runCycle(run) {
     });
 
     const planStarted = Date.now();
-    const raw = await runClaude({ prompt, ...PLANNER_RUN, timeout: 600000 });
+    const { text: raw, guard: planGuard } = await runClaude({ prompt, ...PLANNER_RUN, timeout: 600000 });
+    const refusedReads = planGuard.calls.filter((c) => !c.allowed);
+    if (refusedReads.length || !planGuard.alive) log.error(`agent plan run=${run.id}`, planGuard.alive ? `${refusedReads.length} calls refused` : 'the guard did not run');
+    // Events the planner read itself, from the calendar's answers, next to the observer's.
+    const readEvents = prompts.calendarEvents(planGuard.responses);
     let plan;
     try {
       plan = prompts.parsePlan(raw, {
         taskIds: new Set(open.map((t) => t.id)),
         researchable,
         proposals,
-        events: new Map((digest?.events || []).map((e) => [e.id, e])),
+        events: new Map([...readEvents, ...(digest?.events || []).map((e) => [e.id, e])]),
         // Addresses the owner typed: in any message to the agent, and in
         // memory, which only takes an address from such a message.
         knownAddresses: new Set([
