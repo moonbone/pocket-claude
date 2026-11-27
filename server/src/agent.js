@@ -47,6 +47,8 @@ const MAX_MEMORY = envInt('PC_AGENT_MAX_MEMORY', 40);
 // the conversation (tidy). Local weekdays, 0 = Sunday.
 const TIDY_DAYS = new Set((process.env.PC_AGENT_TIDY_DAYS || '0,3').split(',').map(Number).filter((d) => d >= 0 && d <= 6));
 const TIDY_FROM_HOUR = 19;
+// When the owner writes, the calendar is read this far ahead.
+const CALENDAR_DAYS_ASKED = envInt('PC_AGENT_CALENDAR_DAYS_ASKED', 30);
 const RESEARCH_AGAIN_DAYS = envInt('PC_AGENT_RESEARCH_AGAIN_DAYS', 7);
 const TIDY_FEED = 80;
 // Reminders waiting to fire, all together: each is a timer here and an alarm on the phone.
@@ -247,12 +249,12 @@ function createAction({ kind, title, why, taskId, payload }) {
 
 // --- A cycle ---
 
-async function observe(runId) {
+async function observe(runId, days) {
   const started = Date.now();
   try {
     // The events come from what the calendar returned (the guard's log); the
     // run's answer picks among them and adds what it noticed.
-    const { text, guard } = await runClaude({ prompt: prompts.observerPrompt(), ...OBSERVER_RUN, timeout: 300000 });
+    const { text, guard } = await runClaude({ prompt: prompts.observerPrompt(days), ...OBSERVER_RUN, timeout: 300000 });
     const seen = prompts.calendarEvents(guard.responses);
     const digest = prompts.parseDigest(text, seen);
     const refused = guard.calls.filter((c) => !c.allowed).length;
@@ -526,6 +528,7 @@ async function runCycle(run) {
   // One that arrives while it runs waits for the queued cycle.
   const messages = message ? sortedFeed().filter(unanswered) : [];
   const answeredUpTo = messages.length ? messages[messages.length - 1].seq : null;
+  const calendarDays = message ? CALENDAR_DAYS_ASKED : 2;
   // Taken by whichever cycle runs next, so one queued behind a message still
   // writes it; dropped when it waited too long to be "on the way".
   const pending = getState().departure;
@@ -533,7 +536,7 @@ async function runCycle(run) {
   const departure = pending && Date.now() - Date.parse(pending.at) < DEPARTURE_FRESH_MS ? pending : null;
   try {
     prune();
-    const [taskList, allProposals, digest] = await Promise.all([backend.listTasks(), backend.listProposals(), observe(run.id)]);
+    const [taskList, allProposals, digest] = await Promise.all([backend.listTasks(), backend.listProposals(), observe(run.id, calendarDays)]);
     // An email that already has a task, open or done (its notes link the
     // thread), is not proposed again: an old duplicate proposal once brought
     // back a bill the owner had already paid.
@@ -587,7 +590,9 @@ async function runCycle(run) {
         canPay: payable.has(p.id) || undefined,
       })),
       memory: memory.list().reverse().map((m) => m.text),
-      digest: getState().digest || '',
+      // The conversation summary (tidy); `digest` above is the calendar.
+      talk: getState().digest || '',
+      calendarDays,
       actions: pendingNow.map(actionSummary),
       reminders: scheduledReminders().map((r) => ({
         ...(r.place

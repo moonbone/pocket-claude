@@ -148,12 +148,14 @@ const bodyText = (v) => text(v, MAX_BODY);
 
 const MAX_EVENTS = 60;
 
-function observerPrompt() {
+// `days`: how far ahead. Two days for the cycles of the day; a month when the
+// owner wrote, since they may ask about anything coming up.
+function observerPrompt(days = 2) {
   const now = new Date();
-  const until = new Date(now.getTime() + 48 * 3600000);
+  const until = new Date(now.getTime() + days * 86400000);
   return [
     "You are part of the owner's personal assistant. Your job is to read their Google Calendar",
-    'for the next 48 hours and report what is there. You can only read; you change nothing.',
+    `for the next ${days} days and report what is there. You can only read; you change nothing.`,
     '',
     dateContext(),
     '',
@@ -272,7 +274,7 @@ function plannerPrompt(c) {
   return [
     "You are the owner's personal assistant, working on their day by yourself. You run a few",
     'times a day, and whenever the owner writes to you. Below is everything you know right now:',
-    'their open tasks, their calendar for the next 48 hours, what the inbox scan found, your',
+    `their open tasks, their calendar for the next ${c.calendarDays || 2} days, what the inbox scan found, your`,
     'memory, what is waiting for their approval, the reminders you set, and your recent feed.',
     '',
     dateContext(),
@@ -359,12 +361,12 @@ function plannerPrompt(c) {
     '',
     '--- OPEN TASKS ---',
     ...json(c.tasks),
-    '--- CALENDAR, NEXT 48 HOURS ---',
+    `--- CALENDAR, NEXT ${c.calendarDays || 2} DAYS ---`,
     c.digest ? JSON.stringify(c.digest) : '(the calendar could not be read this time)',
     '--- INBOX PROPOSALS (from email, waiting for the owner) ---',
     ...json(c.proposals),
     '--- EARLIER CONVERSATION, SUMMED UP ---',
-    c.digest || '(none)',
+    c.talk || '(none)',
     '--- MEMORY ---',
     ...json(c.memory),
     '--- WAITING FOR APPROVAL ---',
