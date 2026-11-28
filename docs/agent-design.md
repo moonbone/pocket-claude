@@ -278,6 +278,8 @@ An action nobody answered for `PC_AGENT_ACTION_EXPIRE_DAYS` (7) days, and an
 | `email_reply` | `{ "threadId": "", "messageId": "", "to": ["a@b"], "subject": "shown only", "body": "" }`: the reply goes to exactly `to`, the sender of that message | Gmail `reply` only |
 | `event` | `{ "title": "", "start": "2026-11-15T10:00", "end": "2026-11-15T11:00", "allDay": false, "location": "", "description": "" }` (local time, no attendees; for an all-day event `end` is its last day) | Calendar `create_event` only |
 | `event_update` | `{ "eventId": "", "calendarId": "primary", "current": "shown only: title and time now", "changes": { "title": "", "start": "", "end": "", "location": "", "description": "" } }` (only the changed keys) | Calendar `update_event` only |
+| `kids_transaction` | `{ "accountId": "", "account": "shown only", "current": 440, "amount": 50, "description": "", "date": "YYYY-MM-DD" }` (only when the owner asked in a message; the account and its balance as Kids Cash returned them) | Kids Cash `add_transaction` only |
+| `kids_balance` | `{ "accountId": "", "account": "shown only", "current": 440, "balance": 500, "description": "" }` | Kids Cash `set_balance` only |
 
 **Reminder**
 

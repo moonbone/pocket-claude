@@ -278,6 +278,8 @@ function actionSummary(a) {
     email_reply: () => ({ threadId: p.threadId, subject: p.subject }),
     event: () => ({ title: p.title, start: p.start, end: p.end }),
     event_update: () => ({ eventId: p.eventId, current: p.current, changes: p.changes }),
+    kids_transaction: () => ({ account: p.account, amount: p.amount, description: p.description }),
+    kids_balance: () => ({ account: p.account, balance: p.balance, description: p.description }),
   }[a.kind];
   return { kind: a.kind, title: a.title, state: a.state, taskId: a.taskId || undefined, payload: brief ? brief() : undefined };
 }
@@ -617,6 +619,7 @@ async function runCycle(run) {
     if (refusedReads.length || !planGuard.alive) log.error(`agent plan run=${run.id}`, planGuard.alive ? `${refusedReads.length} calls refused` : 'the guard did not run');
     // Events the planner read itself, from the calendar's answers, next to the observer's.
     const readEvents = prompts.calendarEvents(planGuard.responses);
+    const kidsAccounts = prompts.kidsAccounts(planGuard.responses);
     let plan;
     try {
       plan = prompts.parsePlan(raw, {
@@ -624,6 +627,7 @@ async function runCycle(run) {
         researchable,
         proposals,
         events: new Map([...readEvents, ...(digest?.events || []).map((e) => [e.id, e])]),
+        kidsAccounts,
         // Addresses the owner typed: in any message to the agent, and in
         // memory, which only takes an address from such a message.
         knownAddresses: new Set([

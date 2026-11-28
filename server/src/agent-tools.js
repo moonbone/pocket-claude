@@ -51,7 +51,14 @@ const OBSERVER_RUN = {
 // it reads are taken from the guard's log like the observer's, so an
 // event_update can name one. Not: create_event, update_event (approval cards),
 // suggest_time (nothing it needs), delete_event, respond_to_event.
-const PLANNER_READS = [CALENDAR_TOOLS.list, CALENDAR_TOOLS.search, CALENDAR_TOOLS.get, CALENDAR_TOOLS.listCalendars];
+// Kids Cash too (the kids' cash accounts): reading balances and transactions,
+// for the same reason. Its writes are approval cards (EXECUTOR_TOOLS); its
+// user and sharing tools are given to nothing: they open access to others.
+const KIDS = 'mcp__claude_ai_Kids_cash__';
+const PLANNER_READS = [
+  CALENDAR_TOOLS.list, CALENDAR_TOOLS.search, CALENDAR_TOOLS.get, CALENDAR_TOOLS.listCalendars,
+  `${KIDS}whoami`, `${KIDS}list_accounts`, `${KIDS}get_account`,
+];
 const PLANNER_RUN = {
   tools: [],
   allowedTools: PLANNER_READS,
@@ -110,6 +117,11 @@ const EXECUTOR_TOOLS = {
   email_reply: `${GMAIL}reply`,
   event: CALENDAR_TOOLS.create,
   event_update: CALENDAR_TOOLS.update,
+  // Kids Cash: a deposit or withdrawal, and setting a balance. Not
+  // update_transaction or delete_transaction (rewriting history), and none of
+  // its account, user or sharing tools.
+  kids_transaction: `${KIDS}add_transaction`,
+  kids_balance: `${KIDS}set_balance`,
 };
 
 // `args` are the arguments built by the server from the approved payload
@@ -122,4 +134,4 @@ const executorRun = (kind, args) => ({
   guard: { [EXECUTOR_TOOLS[kind]]: { exact: args, max: 1 } },
 });
 
-module.exports = { OBSERVER_RUN, PLANNER_RUN, TIDY_RUN, ROUTER_RUN, RESEARCH_RUN, draftReplyRun, billRun, executorRun, EXECUTOR_TOOLS };
+module.exports = { KIDS, OBSERVER_RUN, PLANNER_RUN, TIDY_RUN, ROUTER_RUN, RESEARCH_RUN, draftReplyRun, billRun, executorRun, EXECUTOR_TOOLS };

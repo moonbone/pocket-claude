@@ -319,6 +319,11 @@ function plannerPrompt(c) {
     '  size, quantity, any limit on price) in the owner\'s words. Only when the owner asked you to buy',
     '  something, or, on your own, to buy again at a shop from SHOPS (where they bought before) when a',
     '  task clearly needs it. Never a shop named only in an email. One purchase at a time.',
+    '- Kids Cash (the kids\' cash accounts): you can read them (list_accounts, get_account) to answer or',
+    '  plan. To record money, only when the owner asked you to in their message, propose an action:',
+    '  "kids_transaction" {"accountId": "...", "amount": 50, "description": "...", "date": "YYYY-MM-DD"}',
+    '  (positive = deposit, negative = withdrawal, in shekels), or "kids_balance" {"accountId": "...",',
+    '  "balance": 100, "description": "..."} to set a balance. accountId from list_accounts in this run.',
     '- A reminder can be by place instead of time: {"place": "<a name from PLACES>", "on": "arrive|leave",',
     '  "distanceKm": 1, "text": "..."}. "arrive" rings when the owner gets within distanceKm of the place',
     '  (1 unless they said another distance); "leave" rings as soon as they leave it, so they can do',
@@ -442,8 +447,49 @@ function eventChanges(p, event, now) {
   return Object.keys(changes).length ? changes : null;
 }
 
+// The kids' cash accounts as Kids Cash returned them to the planner's run
+// (list_accounts, get_account): Map id → { id, name, balance }. An action can
+// only name one of these, and its name and balance are taken from here.
+function kidsAccounts(responses) {
+  const accounts = new Map();
+  for (const r of responses) {
+    if (!/Kids_cash__(list_accounts|get_account)$/.test(String(r.tool))) continue;
+    let body;
+    try {
+      const parsed = JSON.parse(r.response);
+      body = Array.isArray(parsed) ? JSON.parse(parsed.map((c) => c?.text || '').join('')) : parsed;
+    } catch {
+      continue;
+    }
+    for (const a of [...array(body?.accounts), ...(body?.account ? [body.account] : [])]) {
+      if (typeof a?.id === 'string' && /^[\w-]{1,64}$/.test(a.id)) {
+        accounts.set(a.id, { id: a.id, name: line(a.name, 80), balance: typeof a.balance_ils === 'number' ? a.balance_ils : null });
+      }
+    }
+  }
+  return accounts;
+}
+
+// Shekels, up to two decimals.
+const shekels = (v) => (typeof v === 'number' && Number.isFinite(v) && Math.round(v * 100) === v * 100 && Math.abs(v) <= 100000 ? v : null);
+
 function actionPayload(kind, p, ctx) {
   if (!p || typeof p !== 'object' || Array.isArray(p)) return null;
+  if (kind === 'kids_transaction' || kind === 'kids_balance') {
+    // Only what the owner asked for in this cycle, and only an account the run read.
+    const account = ctx.message ? ctx.kidsAccounts?.get(p.accountId) : null;
+    const description = line(p.description, 200);
+    if (!account || !description) return null;
+    const date = typeof p.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.date) ? p.date : undefined;
+    if (kind === 'kids_transaction') {
+      const amount = shekels(p.amount);
+      if (amount === null || amount === 0) return null;
+      return { accountId: account.id, account: account.name, current: account.balance, amount, description, ...(date && { date }) };
+    }
+    const balance = shekels(p.balance);
+    if (balance === null) return null;
+    return { accountId: account.id, account: account.name, current: account.balance, balance, description, ...(date && { date }) };
+  }
   if (kind === 'email') {
     const to = addresses(p.to, { min: 1 });
     const cc = addresses(p.cc ?? [], { min: 0 });
@@ -552,7 +598,7 @@ function parsePlan(raw, ctx) {
   // the draft worker reads from the thread.
   const actions = array(parsed.actions)
     .map((a) => {
-      if (!['email', 'event', 'event_update'].includes(a?.kind)) return null;
+      if (!['email', 'event', 'event_update', 'kids_transaction', 'kids_balance'].includes(a?.kind)) return null;
       const payload = actionPayload(a.kind, a.payload, ctx);
       const title = line(a.title, 150);
       if (!payload || !title) return null;
@@ -857,10 +903,16 @@ function toolArguments(kind, payload) {
       ...(c.description !== undefined && { description: c.description }),
     };
   }
+  if (kind === 'kids_transaction') {
+    return { account_id: payload.accountId, amount: payload.amount, description: payload.description, ...(payload.date && { date: payload.date }) };
+  }
+  if (kind === 'kids_balance') {
+    return { account_id: payload.accountId, balance: payload.balance, description: payload.description, ...(payload.date && { date: payload.date }) };
+  }
   throw new Error(`unknown action kind ${kind}`);
 }
 
-const EXECUTOR_TOOL = { email: 'send_message', email_reply: 'reply', event: 'create_event', event_update: 'update_event' };
+const EXECUTOR_TOOL = { email: 'send_message', email_reply: 'reply', event: 'create_event', event_update: 'update_event', kids_transaction: 'add_transaction', kids_balance: 'set_balance' };
 
 // The approved arguments (toolArguments) and nothing else: no feed, no task,
 // no mail. The guard holds the run to them (agent-tools.js, executorRun); the
@@ -900,7 +952,7 @@ module.exports = {
   plannerPrompt, parsePlan,
   researchPrompt, parseResearch,
   draftReplyPrompt, parseDraft, threadMessages,
-  billPrompt, parseBill, baseDomain,
+  billPrompt, parseBill, baseDomain, kidsAccounts,
   tidyPrompt, parseTidy,
   executorPrompt, parseExecution, toolArguments,
   subjectText, bodyText, line, text, addressesIn, GMAIL_ID,

@@ -25,6 +25,8 @@ const DONE_TEXT = {
   email_reply: 'התשובה נשלחה.',
   event: 'האירוע נוצר ביומן.',
   event_update: 'האירוע עודכן ביומן.',
+  kids_transaction: 'נרשם ב-Kids Cash.',
+  kids_balance: 'היתרה עודכנה ב-Kids Cash.',
 };
 const UNSURE_TEXT = 'לא ברור אם הפעולה בוצעה. כדאי לבדוק לפני שמאשרים שוב.';
 

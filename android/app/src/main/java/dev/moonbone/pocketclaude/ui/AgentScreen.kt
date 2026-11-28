@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Mail
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.TaskAlt
@@ -614,6 +615,8 @@ private fun ActionCard(
         "email_reply" -> Triple(Icons.Default.Mail, "Reply to an email", "Approve & send")
         "event" -> Triple(Icons.Default.Event, "New calendar event", "Approve & create")
         "event_update" -> Triple(Icons.Default.EditCalendar, "Change a calendar event", "Approve & update")
+        "kids_transaction" -> Triple(Icons.Default.Savings, "Kids Cash: record money", "Approve & record")
+        "kids_balance" -> Triple(Icons.Default.Savings, "Kids Cash: set a balance", "Approve & set")
         "purchase" -> Triple(Icons.Default.ShoppingCart, if (a.payload["bill"] != null) "Pay a bill" else "Buy online", "Approve & pay")
         "purchase_login" -> Triple(Icons.AutoMirrored.Filled.Login, "Sign in to a shop", "Save & continue")
         "purchase_code" -> Triple(Icons.Default.Password, "Verification code", "Send code")
@@ -718,6 +721,22 @@ private fun ActionCard(
                         val v = value.text()
                         Field("${CHANGE_LABELS[key] ?: key} →", if (key == "start" || key == "end") calendarTime(v) else v)
                     }
+                }
+                // The account's name and current balance are as Kids Cash returned them.
+                "kids_transaction" -> {
+                    val amount = a.field("amount").toDoubleOrNull()
+                    Field("Account", a.field("account"))
+                    Field(if ((amount ?: 0.0) < 0) "Withdraw" else "Deposit", amount?.let { "₪" + "%,.2f".format(kotlin.math.abs(it)).removeSuffix(".00") } ?: a.field("amount"))
+                    Field("For", a.field("description"))
+                    a.field("date").takeIf { it.isNotBlank() }?.let { Field("Date", it) }
+                    a.field("current").toDoubleOrNull()?.let { cur ->
+                        Field("Balance", "₪${"%,.2f".format(cur).removeSuffix(".00")} → ₪${"%,.2f".format(cur + (amount ?: 0.0)).removeSuffix(".00")}")
+                    }
+                }
+                "kids_balance" -> {
+                    Field("Account", a.field("account"))
+                    Field("Balance", "₪${a.field("current")} → ₪${a.field("balance")}")
+                    Field("Reason", a.field("description"))
                 }
                 "purchase" -> PurchaseDetails(a)
                 "purchase_login" -> if (a.approvable) {
