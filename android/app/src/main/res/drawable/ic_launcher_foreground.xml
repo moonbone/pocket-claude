@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The owl in orbit: the assistant that is always around. Drawn on 200 units and scaled into
+     the adaptive icon's 108dp canvas, inside its 66dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <group android:scaleX="0.5" android:scaleY="0.5" android:translateX="4" android:translateY="4">
+        <!-- The back of the orbit, behind the owl. -->
+        <path android:pathData="M30,128 A74,30 -20 0 1 170,74" android:strokeColor="#BAE6FD" android:strokeWidth="6" android:strokeAlpha="0.55" android:strokeLineCap="round" />
+        <path android:pathData="M62,74 L80,56 L100,68 L120,56 L138,74 V122 Q138,150 100,154 Q62,150 62,122 Z" android:fillColor="#7DD3FC" />
+        <path android:pathData="M68,98a15,15 0 1,0 30,0a15,15 0 1,0 -30,0zM102,98a15,15 0 1,0 30,0a15,15 0 1,0 -30,0z" android:fillColor="#0B1220" />
+        <path android:pathData="M81,95a5,5 0 1,0 10,0a5,5 0 1,0 -10,0zM115,95a5,5 0 1,0 10,0a5,5 0 1,0 -10,0z" android:fillColor="#FFFFFF" />
+        <path android:pathData="M95,115 L100,124 L105,115 Z" android:fillColor="#F5D06F" />
+        <!-- The front of the orbit, and its moon. -->
+        <path android:pathData="M170,74 A74,30 -20 0 1 30,128" android:strokeColor="#BAE6FD" android:strokeWidth="6" android:strokeLineCap="round" />
+        <path android:pathData="M157,92a9,9 0 1,0 18,0a9,9 0 1,0 -18,0z" android:fillColor="#F5D06F" />
+    </group>
+</vector>

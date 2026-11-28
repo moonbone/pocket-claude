@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One color for themed icons: the launcher tints it. The eyes are holes in the head. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <group android:scaleX="0.5" android:scaleY="0.5" android:translateX="4" android:translateY="4">
+        <path android:pathData="M30,128 A74,30 -20 0 1 170,74" android:strokeColor="#FFFFFFFF" android:strokeWidth="6" android:strokeAlpha="0.55" android:strokeLineCap="round" />
+        <path android:pathData="M62,74 L80,56 L100,68 L120,56 L138,74 V122 Q138,150 100,154 Q62,150 62,122 ZM68,98a15,15 0 1,0 30,0a15,15 0 1,0 -30,0zM102,98a15,15 0 1,0 30,0a15,15 0 1,0 -30,0z" android:fillColor="#FFFFFFFF" android:fillType="evenOdd" />
+        <path android:pathData="M81,95a5,5 0 1,0 10,0a5,5 0 1,0 -10,0zM115,95a5,5 0 1,0 10,0a5,5 0 1,0 -10,0z" android:fillColor="#FFFFFFFF" />
+        <path android:pathData="M170,74 A74,30 -20 0 1 30,128" android:strokeColor="#FFFFFFFF" android:strokeWidth="6" android:strokeLineCap="round" />
+        <path android:pathData="M157,92a9,9 0 1,0 18,0a9,9 0 1,0 -18,0z" android:fillColor="#FFFFFFFF" />
+    </group>
+</vector>

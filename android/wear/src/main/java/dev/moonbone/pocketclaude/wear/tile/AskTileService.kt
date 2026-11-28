@@ -186,7 +186,7 @@ class AskComplicationService : SuspendingComplicationDataSourceService() {
                     .build()
 
             ComplicationType.SMALL_IMAGE ->
-                SmallImageComplicationData.Builder(SmallImage.Builder(Icon.createWithResource(this, R.drawable.ic_launcher), SmallImageType.ICON).build(), description)
+                SmallImageComplicationData.Builder(SmallImage.Builder(Icon.createWithResource(this, R.drawable.ic_badge), SmallImageType.ICON).build(), description)
                     .setTapAction(tap)
                     .build()
 
