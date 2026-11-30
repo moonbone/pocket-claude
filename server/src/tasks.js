@@ -43,10 +43,20 @@ function addAgentNote(id, text) {
   return addMessage(id, 'agent', text);
 }
 
-// The thread as the prompt shows it: the last messages, oldest first.
+// A summary of the thread so far (agent.js, tidy): what is known, decided and
+// open. `through` is the time of the last message it covers.
+function setSummary(id, text, through) {
+  if (!tasks.get(id)) return null;
+  return tasks.update(id, { summary: { text, at: new Date().toISOString(), through } });
+}
+
+// The thread as the prompt shows it: its summary, if any, then the last
+// messages after it, oldest first.
 function threadLines(task) {
-  return (task.thread || []).slice(-PROMPT_MESSAGES)
-    .map((m) => `[${m.at}] ${m.from === 'owner' ? 'OWNER' : m.from === 'agent' ? 'YOU (web research by the assistant)' : 'YOU'}: ${m.text}`);
+  const s = task.summary;
+  const after = s ? (task.thread || []).filter((m) => m.at > s.through) : task.thread || [];
+  return [...(s ? [`[summary of the conversation up to ${s.through}]: ${s.text}`] : []), ...after.slice(-PROMPT_MESSAGES)
+    .map((m) => `[${m.at}] ${m.from === 'owner' ? 'OWNER' : m.from === 'agent' ? 'YOU (web research by the assistant)' : 'YOU'}: ${m.text}`)];
 }
 
 // Picks the editable fields out of a request body; null if one is invalid.
@@ -265,4 +275,4 @@ function postMessage(id, text) {
   return task;
 }
 
-module.exports = { tasks, reviews, taskFields, startReview, postMessage, addAgentNote, parseReview, parseReply };
+module.exports = { tasks, reviews, taskFields, startReview, postMessage, addAgentNote, setSummary, parseReview, parseReply };

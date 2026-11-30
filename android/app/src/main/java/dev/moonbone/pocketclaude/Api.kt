@@ -84,6 +84,8 @@ data class TaskItem(
     val suggested: String? = null,
     /** Claude's suggestions and the owner's replies, oldest first. */
     val thread: List<TaskMessage> = emptyList(),
+    /** The conversation summed up, standing in for the messages up to [TaskSummary.through]. */
+    val summary: TaskSummary? = null,
     /** Claude is answering the owner's last message. */
     val replying: Boolean = false,
     val replyError: String? = null,
@@ -96,6 +98,9 @@ data class TaskMessage(
     val text: String,
     val at: String? = null,
 )
+
+@Serializable
+data class TaskSummary(val text: String, val at: String? = null, val through: String? = null)
 
 @Serializable
 private data class TaskMessageRequest(val text: String)

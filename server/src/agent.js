@@ -505,7 +505,42 @@ async function tidy(run) {
     ].filter(Boolean);
     addFeed({ kind: 'note', title: 'סדר בזיכרון', text: lines.join('\n'), notify: changed > 0 });
   }
-  return `tidy: removed ${result.remove.length}, updated ${result.update.length}`;
+  let summed = 0;
+  try {
+    summed = await summarizeTasks(run);
+  } catch (err) {
+    log.error(`agent task summaries run=${run.id} failed`, err);
+  }
+  return `tidy: removed ${result.remove.length}, updated ${result.update.length}, task summaries ${summed}`;
+}
+
+// Task conversations that grew since their last summary are summed up, in
+// one run with no tools; the summary stands in for the older messages in the
+// app and in every later prompt (tasks.js, threadLines). → how many.
+const SUMMARY_AFTER = 8;
+const SUMMARY_BATCH = 8;
+async function summarizeTasks(run) {
+  const tasksMod = require('./tasks');
+  const due = tasksMod.tasks.list().filter((t) => t.status !== 'done').map((t) => {
+    const since = (t.thread || []).filter((m) => !t.summary || m.at > t.summary.through);
+    return { t, since };
+  }).filter(({ since }) => since.length >= SUMMARY_AFTER).slice(0, SUMMARY_BATCH);
+  if (!due.length) return 0;
+  const items = due.map(({ t, since }) => ({
+    id: t.id,
+    title: clip(t.title, 200),
+    notes: clip(t.notes, 800) || undefined,
+    earlierSummary: t.summary?.text || undefined,
+    messages: since.slice(-60).map((m) => ({ at: prompts.localStamp(new Date(m.at)), from: m.from === 'owner' ? 'owner' : 'assistant', text: clip(m.text, 900) })),
+  }));
+  const raw = await runClaude({ prompt: prompts.taskSummaryPrompt(items), ...TIDY_RUN, timeout: 600000 });
+  const summaries = prompts.parseTaskSummaries(raw, new Set(due.map(({ t }) => t.id)));
+  for (const { t, since } of due) {
+    const text = summaries.get(t.id);
+    if (text) tasksMod.setSummary(t.id, text, since[since.length - 1].at);
+  }
+  log.info(`agent task summaries run=${run.id}`, `due=${due.length}`, `written=${summaries.size}`);
+  return summaries.size;
 }
 
 function tidyNow() {

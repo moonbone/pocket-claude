@@ -176,7 +176,11 @@ conversation since last time. It may remove entries that are past or done,
 and rewrite one to merge others (only with what the owner wrote, like any
 memory entry), and it writes `digest`, a short summary of the conversation
 that every later plan reads. A note on the feed says what it removed and
-changed. `POST /agent/tidy` runs it now.
+changed. The same run sums up each open task's conversation once it has
+grown by 8 messages since its last summary (`task.summary` = `{ text, at,
+through }`): the app shows the summary on top with the messages it covers
+folded, and every later prompt reads the summary instead of those messages.
+`POST /agent/tidy` runs it now.
 
 ## Where the tasks are
 

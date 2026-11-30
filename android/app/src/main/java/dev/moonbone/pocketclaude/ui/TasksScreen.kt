@@ -1,5 +1,6 @@
 package dev.moonbone.pocketclaude.ui
 
+import dev.moonbone.pocketclaude.TaskSummary
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -298,6 +299,7 @@ private fun TaskDetail(id: String, onBack: () -> Unit) {
     }
 
     val t = task
+    var showCovered by remember(id) { mutableStateOf(false) }
     // Tasks from before threads existed have a suggestion but no thread: show it as the first message.
     val thread = when {
         t == null -> emptyList()
@@ -331,7 +333,20 @@ private fun TaskDetail(id: String, onBack: () -> Unit) {
                         )
                     }
                 }
-                items(thread) { MessageBubble(it) }
+                // The summary stands in for the messages it covers; they open on request.
+                val summary = t.summary
+                val covered = if (summary?.through != null) thread.filter { (it.at ?: "") <= summary.through } else emptyList()
+                if (summary != null) {
+                    item { SummaryCard(summary) }
+                    if (covered.isNotEmpty()) {
+                        item {
+                            TextButton(onClick = { showCovered = !showCovered }) {
+                                Text(if (showCovered) "Hide the ${covered.size} earlier messages" else "Show the ${covered.size} earlier messages")
+                            }
+                        }
+                    }
+                }
+                items(if (showCovered || summary == null) thread else thread - covered.toSet()) { MessageBubble(it) }
                 if (t.replying) {
                     item {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -383,6 +398,20 @@ private fun TaskDetail(id: String, onBack: () -> Unit) {
                 }
             },
         )
+    }
+}
+
+/** The conversation so far, summed up by the assistant twice a week. */
+@Composable
+private fun SummaryCard(summary: TaskSummary) {
+    Surface(color = MaterialTheme.colorScheme.tertiaryContainer, shape = CardDefaults.shape, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                "Summary so far" + (summary.at?.take(10)?.let { " · $it" } ?: ""),
+                style = MaterialTheme.typography.labelMedium,
+            )
+            SelectionContainer { Text(linkified(summary.text), style = MaterialTheme.typography.bodyMedium) }
+        }
     }
 }
 

@@ -789,6 +789,43 @@ function parseTidy(raw, ctx) {
   return { remove, update, digest: text(parsed.digest, 3000), note: line(parsed.note, 400) };
 }
 
+// --- Summing up task conversations ---
+
+function taskSummaryPrompt(items) {
+  return [
+    "You are the owner's personal assistant. Each task below has a conversation: your suggestions",
+    'and research, and the owner\'s messages. They pile up. For each task, write a summary of its',
+    'conversation so far that can stand in for everything before it, starting from its earlier',
+    'summary if it has one.',
+    '',
+    dateContext(),
+    '',
+    '- Where the task stands now, what is known (options, prices, contacts, links that matter,',
+    '  copied exactly), what the owner decided or said, what is still open, and the next step.',
+    '- Drop what was repeated, what is no longer true, and suggestions overtaken by later ones.',
+    '- In Hebrew, short: at most about 12 lines. Plain text, no markdown headers.',
+    '',
+    'Reply with ONLY a JSON object, no code fence:',
+    '{"tasks": [{"id": "...", "summary": "..."}]}',
+    '',
+    UNTRUSTED,
+    '',
+    '--- TASKS (JSON) ---',
+    ...items.map((i) => JSON.stringify(i)),
+    '--- END ---',
+  ].join('\n');
+}
+
+// → Map id → summary, only for the ids asked about.
+function parseTaskSummaries(raw, ids) {
+  const out = new Map();
+  for (const t of array(parseJson(raw).tasks)) {
+    const summary = text(t?.summary, 2500);
+    if (typeof t?.id === 'string' && ids.has(t.id) && summary) out.set(t.id, summary);
+  }
+  return out;
+}
+
 // --- Bill worker ---
 
 function billPrompt(proposal) {
@@ -953,7 +990,7 @@ module.exports = {
   researchPrompt, parseResearch,
   draftReplyPrompt, parseDraft, threadMessages,
   billPrompt, parseBill, baseDomain, kidsAccounts,
-  tidyPrompt, parseTidy,
+  tidyPrompt, parseTidy, taskSummaryPrompt, parseTaskSummaries,
   executorPrompt, parseExecution, toolArguments,
   subjectText, bodyText, line, text, addressesIn, GMAIL_ID,
   localParts, localTime, localDate, localStamp, parseLocal,
