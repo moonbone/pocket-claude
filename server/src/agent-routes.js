@@ -75,7 +75,10 @@ router.get('/purchases', (req, res) => {
 router.get('/purchases/:id/shots/:name', (req, res) => {
   const file = require('./purchases').shotPath(req.params.id, req.params.name);
   if (!file) return res.status(404).json({ error: 'no such screenshot' });
-  res.sendFile(file);
+  // Private: no cache on the way (CloudFront) may keep a copy and hand it to a
+  // request without the token. sendFile's default is "public, max-age=0".
+  res.set('Cache-Control', 'private, no-store');
+  res.sendFile(file, { cacheControl: false });
 });
 
 // The phone notified a reminder by place; this records it.
