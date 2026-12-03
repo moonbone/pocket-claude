@@ -918,6 +918,8 @@ function status(since) {
     actions: openActions().map(publicAction),
     reminders: scheduledReminders().map(publicReminder),
     places: places().map(({ id, name }) => ({ id, name })),
+    // The conversation summed up at the last tidy, and when.
+    talk: st.digest ? { text: st.digest, at: st.tidyAt || null } : null,
     memory: memory.list().reverse().map((m) => ({ id: m.id, text: m.text, at: m.at })),
   };
 }
