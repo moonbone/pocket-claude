@@ -39,6 +39,11 @@ function sandboxArgs({ mediaDir, configCopy, credsDir, guardDir }) {
     '--setenv', 'PATH', '/usr/bin:/bin',
     // Replies are Hebrew; without a UTF-8 locale the output can mangle.
     '--setenv', 'LANG', 'en_US.UTF-8',
+    // Wait for the claude.ai connectors before the turn starts. By default they
+    // connect in the background, and a short run without hooks started before
+    // Gmail was there: from late November every inbox scan saw no Gmail tool
+    // and found nothing.
+    '--setenv', 'MCP_CONNECTION_NONBLOCKING', 'false',
     '--unshare-pid',
     '--unshare-uts',
     '--unshare-ipc',

@@ -281,7 +281,10 @@ app.get('/pc/api/tasks/reviews/:id', (req, res) => {
 // /inbox/scans/:id. Without ?force, the scan already made for this 08:00 or
 // 18:00 slot is returned instead of a new one.
 app.post('/pc/api/inbox/scans', (req, res) => {
-  res.status(202).json(inbox.startScan({ force: req.query.force === '1' }));
+  // ?force=1&since=<ISO time>: go over again from then (at most 30 days back).
+  const since = req.query.since ? new Date(String(req.query.since)) : null;
+  const from = since && !Number.isNaN(since.getTime()) && Date.now() - since.getTime() < 30 * 86400000 ? since : null;
+  res.status(202).json(inbox.startScan({ force: req.query.force === '1', from }));
 });
 
 app.get('/pc/api/inbox/scans/:id', (req, res) => {

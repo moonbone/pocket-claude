@@ -68,7 +68,12 @@ function pending() {
 }
 
 function scanPrompt(since) {
-  const after = Math.floor(since.getTime() / 1000);
+  // A date, the day before `since`: Gmail's search stopped taking a Unix time
+  // in after: (from about 21 November 2026 "in:inbox after:<seconds>" found
+  // nothing, so two weeks of scans saw no mail). The exact time is given too,
+  // and what is older than it and already on the lists below is skipped.
+  const p = localParts(new Date(since.getTime() - 86400000));
+  const after = `${p.year}/${String(p.month).padStart(2, '0')}/${String(p.day).padStart(2, '0')}`;
   const open = tasks.list().filter((t) => t.status !== 'done').map((t) => t.title);
   const cutoff = Date.now() - 30 * 86400000;
   const earlier = proposals.list()
@@ -81,7 +86,8 @@ function scanPrompt(since) {
     dateContext(),
     '',
     `Search with the query "in:inbox after:${after}" and read the threads that look like they`,
-    'might need something from the owner. Page through all the results.',
+    `might need something from the owner. Page through all the results. Mail from before`,
+    `${since.toISOString()} was gone over already: skip a thread with nothing newer than that.`,
     '',
     'An action item is something the owner personally needs to do: reply to a real person who',
     'is waiting for an answer, pay or handle a bill, meet a deadline, prepare for an event, sign',
@@ -167,7 +173,9 @@ function prune() {
 // Starts a scan of what came in since the last good one. One at a time; and
 // unless `force`, a scan already made for the current slot is returned as is,
 // so the phone asking at 08:00 gets the one from 07:55.
-function startScan({ force = false } = {}) {
+// `from` (with force): scan from this time instead of the last good scan, to
+// go over again a stretch that was missed.
+function startScan({ force = false, from = null } = {}) {
   const all = scans.list();
   const running = all.find((s) => s.status === 'running');
   if (running) return running;
@@ -178,7 +186,7 @@ function startScan({ force = false } = {}) {
   prune();
   const lastGood = scans.list().find((s) => s.status === 'done');
   // From when the last good scan started, so mail that came in during it is read again, not missed.
-  const since = lastGood ? new Date(lastGood.created) : new Date(now.getTime() - FIRST_SCAN_HOURS * 3600000);
+  const since = force && from ? from : lastGood ? new Date(lastGood.created) : new Date(now.getTime() - FIRST_SCAN_HOURS * 3600000);
   const scan = scans.create({ status: 'running', since: since.toISOString() });
   log.info(`inbox scan id=${scan.id}`, `since=${scan.since}`, force ? 'forced' : '');
   runScan(scan.id, since);
@@ -211,4 +219,4 @@ function scheduleScans() {
   log.info(`next inbox scan at ${next.toISOString()}`);
 }
 
-module.exports = { scans, pending, startScan, decide, scheduleScans, parseScan, slotTimes };
+module.exports = { scanPrompt, scans, pending, startScan, decide, scheduleScans, parseScan, slotTimes };
