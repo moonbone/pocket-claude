@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.Mail
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.TaskAlt
 import androidx.compose.material.icons.filled.WbSunny
@@ -339,18 +340,41 @@ fun AgentScreen(onOpenTask: (String) -> Unit) {
         }
     }
 
-    // Dictation into the message box, by whatever speech recognizer the phone has; the text is
-    // added to the draft, for the owner to fix before sending.
-    val dictate = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val heard = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
-        when {
-            result.resultCode == Activity.RESULT_OK && !heard.isNullOrEmpty() -> {
-                draft = (if (draft.isBlank()) heard else "${draft.trimEnd()} $heard").take(MAX_MESSAGE)
-                note = null
+    // Dictation into the message box by our own transcriber (the phone's recognizer has no
+    // Hebrew): record until a pause, send it, add the text to the draft for the owner to fix.
+    // A second tap stops the recording early.
+    var dictating by remember { mutableStateOf<String?>(null) }
+    val stopDictation = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    @android.annotation.SuppressLint("MissingPermission")
+    fun dictate() {
+        if (dictating == "listening") {
+            stopDictation.set(true)
+            return
+        }
+        if (dictating != null) return
+        if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            note = "Dictation needs the microphone permission."
+            return
+        }
+        stopDictation.set(false)
+        dictating = "listening"
+        note = null
+        scope.launch {
+            try {
+                val wav = dev.moonbone.pocketclaude.recordDictation(stopDictation)
+                if (wav == null) {
+                    note = "Didn't hear anything."
+                    return@launch
+                }
+                dictating = "transcribing"
+                val heard = api.transcribe(wav, "he").trim()
+                if (heard.isEmpty()) note = "Couldn't make out the speech." else draft = (if (draft.isBlank()) heard else "${draft.trimEnd()} $heard").take(MAX_MESSAGE)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                note = "Dictation failed: ${e.message ?: e}"
+            } finally {
+                dictating = null
             }
-            result.resultCode == Activity.RESULT_OK || result.resultCode == Activity.RESULT_CANCELED -> {}
-            // RecognizerIntent's RESULT_NO_MATCH, RESULT_NETWORK_ERROR and the like.
-            else -> note = "Couldn't make out the speech (code ${result.resultCode})."
         }
     }
 
@@ -444,22 +468,17 @@ fun AgentScreen(onOpenTask: (String) -> Unit) {
                 OutlinedTextField(
                     value = draft,
                     onValueChange = { draft = it.take(MAX_MESSAGE) },
-                    placeholder = { Text("Write to the assistant…") },
+                    placeholder = { Text(when (dictating) { "listening" -> "Listening… tap the mic to stop"; "transcribing" -> "Transcribing…"; else -> "Write to the assistant…" }) },
                     textStyle = contentDirection(MaterialTheme.typography.bodyLarge),
                     maxLines = 5,
                     trailingIcon = {
-                        IconButton(enabled = !sending, onClick = {
-                            note = null
-                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "he-IL")
-                                .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
-                            try {
-                                dictate.launch(intent)
-                            } catch (e: ActivityNotFoundException) {
-                                note = "No speech recognizer on this phone to dictate with."
+                        IconButton(enabled = !sending && dictating != "transcribing", onClick = { dictate() }) {
+                            when (dictating) {
+                                "listening" -> Icon(Icons.Default.Stop, "Stop dictating", tint = MaterialTheme.colorScheme.error)
+                                "transcribing" -> CircularProgressIndicator(Modifier.size(20.dp))
+                                else -> Icon(Icons.Default.Mic, "Dictate")
                             }
-                        }) { Icon(Icons.Default.Mic, "Dictate") }
+                        }
                     },
                     modifier = Modifier.weight(1f),
                 )

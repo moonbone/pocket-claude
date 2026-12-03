@@ -292,6 +292,13 @@ class Api(context: Context) {
         return cmd
     }
 
+    /** Our own transcriber on [wav], nothing else: text for the owner to edit. */
+    suspend fun transcribe(wav: ByteArray, lang: String): String {
+        val target = url("/transcribe").newBuilder().addQueryParameter("lang", lang).build()
+        val body = withContext(Dispatchers.IO) { call(request(target).post(wav.toRequestBody(WAV_TYPE)).build()) }
+        return json.parseToJsonElement(body).jsonObject["text"]?.jsonPrimitive?.content.orEmpty()
+    }
+
     /** Waits out a running command. A few failed polls in a row are tolerated: mobile data drops. */
     private suspend fun poll(start: Command, onHeard: ((String) -> Unit)? = null): Command {
         var heard = start.text.orEmpty()

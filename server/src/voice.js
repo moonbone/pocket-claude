@@ -319,4 +319,4 @@ router.get('/commands/:id', (req, res, next) => {
   res.json(cmd);
 });
 
-module.exports = { router, useLocalQuick, routerPrompt, parseRoute };
+module.exports = { router, useLocalQuick, routerPrompt, parseRoute, wavLevel, amplify };

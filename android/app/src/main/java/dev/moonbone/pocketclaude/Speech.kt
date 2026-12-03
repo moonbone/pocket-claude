@@ -276,6 +276,13 @@ private fun recordUtterance(stop: AtomicBoolean): ByteArray? {
     return wav(pcm.toByteArray())
 }
 
+/**
+ * One utterance for dictation (the assistant's message box): the same recording as a voice
+ * request, until a pause, [stop], or 30 s. Null if nobody spoke.
+ */
+@RequiresPermission(Manifest.permission.RECORD_AUDIO)
+suspend fun recordDictation(stop: AtomicBoolean): ByteArray? = withContext(Dispatchers.IO) { recordUtterance(stop) }
+
 private fun wav(pcm: ByteArray): ByteArray {
     val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
         put("RIFF".toByteArray()); putInt(36 + pcm.size); put("WAVE".toByteArray())

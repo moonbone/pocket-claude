@@ -174,6 +174,30 @@ app.post('/pc/api/voice', express.raw({ type: Object.keys(AUDIO_TYPES), limit: '
   res.status(202).json(startCommand({ transcribe, lang, source: 'voice', screen: takeScreen(req.query.screen) }));
 });
 
+// Speech to text only, for dictating into the assistant's message box: our own
+// transcriber, a quiet recording raised first (voice.js). → { text }.
+app.post('/pc/api/transcribe', express.raw({ type: Object.keys(AUDIO_TYPES), limit: '10mb' }), async (req, res) => {
+  const ext = AUDIO_TYPES[(req.get('content-type') || '').split(';')[0].trim()];
+  if (!ext || !Buffer.isBuffer(req.body) || !req.body.length) {
+    return res.status(415).json({ error: `send audio as one of ${Object.keys(AUDIO_TYPES).join(', ')}` });
+  }
+  const { wavLevel, amplify } = require('./voice');
+  const level = ext === '.wav' ? wavLevel(req.body) : null;
+  if (level && level.peak > -60 && level.peak < -12) amplify(req.body, level.dataStart, level.dataEnd, Math.min(-6 - level.peak, 30));
+  const audioPath = path.join(AUDIO_DIR, `dictate-${crypto.randomBytes(8).toString('hex')}${ext}`);
+  fs.writeFileSync(audioPath, req.body);
+  try {
+    const text = await transcribeShort(audioPath, String(req.query.lang || 'he'));
+    log.info('dictation', `chars=${text.length}`, level ? `peak=${level.peak}dBFS` : '');
+    res.json({ text });
+  } catch (err) {
+    log.error('dictation failed', err);
+    res.status(502).json({ error: 'transcription failed' });
+  } finally {
+    fs.rmSync(audioPath, { force: true });
+  }
+});
+
 app.get('/pc/api/meetings', (req, res) => {
   res.json(meetings.list().map((m) => publicMeeting(m, false)));
 });
