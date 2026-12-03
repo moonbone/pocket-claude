@@ -34,6 +34,8 @@ data class AgentState(
     val memory: List<MemoryEntry> = emptyList(),
     /** The places the phone last sent; null from a server that doesn't know places. */
     val places: List<PlaceRef>? = null,
+    /** The conversation summed up at the last tidy; null before the first one, or from an older server. */
+    val talk: TalkSummary? = null,
 )
 
 @Serializable
@@ -113,6 +115,9 @@ data class PlaceRef(val id: String = "", val name: String = "", val updates: Boo
 
 @Serializable
 data class DepartureResult(val run: AgentRun? = null)
+
+@Serializable
+data class TalkSummary(val text: String = "", val at: String? = null)
 
 @Serializable
 data class MemoryEntry(val id: String = "", val text: String = "", val at: String? = null)

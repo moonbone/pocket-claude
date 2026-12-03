@@ -1,6 +1,23 @@
 package dev.moonbone.pocketclaude
 
 import android.Manifest
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Alarm
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.graphics.vector.ImageVector
+import dev.moonbone.pocketclaude.ui.INBOX
+import dev.moonbone.pocketclaude.ui.InboxScreen
+import dev.moonbone.pocketclaude.ui.LocalOpenOverlay
+import dev.moonbone.pocketclaude.ui.MemoryScreen
+import dev.moonbone.pocketclaude.ui.Overlay
+import dev.moonbone.pocketclaude.ui.OverlayScreen
+import dev.moonbone.pocketclaude.ui.PaymentsScreen
+import dev.moonbone.pocketclaude.ui.RemindersScreen
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -16,11 +33,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Groups
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Checklist
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -29,7 +42,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -112,6 +124,15 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/** The bottom bar's tabs, in order: the assistant and its parts, then tasks. */
+private enum class Tab(val label: String, val icon: ImageVector) {
+    Assistant("Assistant", Icons.Default.AutoAwesome),
+    Tasks("Tasks", Icons.Default.Checklist),
+    Reminders("Reminders", Icons.Default.Alarm),
+    Memory("Memory", Icons.Default.Psychology),
+    Payments("Payments", Icons.AutoMirrored.Filled.ReceiptLong),
+}
+
 @Composable
 private fun App(
     conversation: Conversation,
@@ -131,57 +152,72 @@ private fun App(
         if (wanted.isNotEmpty()) askPermissions.launch(wanted.toTypedArray())
     }
 
-    val tabs = listOf(
-        "Talk" to Icons.Default.Mic,
-        "Tasks" to Icons.Default.Checklist,
-        "Assistant" to Icons.Default.AutoAwesome,
-        "History" to Icons.Default.History,
-        "Meetings" to Icons.Default.Groups,
-        "Settings" to Icons.Default.Settings,
-    )
-    // First run goes straight to Settings: nothing works without the token.
-    var tab by rememberSaveable { mutableIntStateOf(if (Prefs(context).token.isEmpty()) INDEX_SETTINGS else INDEX_TALK) }
-    LaunchedEffect(openMeeting) { if (openMeeting != null) tab = INDEX_MEETINGS }
-    LaunchedEffect(openTab) {
+    var tab by rememberSaveable { mutableStateOf(Tab.Assistant) }
+    // A screen from the ⋮ menu, over the tabs. First run opens Settings: nothing works without the token.
+    var overlay by rememberSaveable { mutableStateOf(if (Prefs(context).token.isEmpty()) Overlay.Settings else null) }
+    LaunchedEffect(openMeeting) { if (openMeeting != null) overlay = Overlay.Meetings }
+    LaunchedEffect(openTab, openTask) {
         when (openTab) {
             MainActivity.TAB_TASKS -> {
-                tab = INDEX_TASKS
-                // A task to open is taken (and cleared) by TasksScreen.
-                if (openTask == null) onOpened()
+                tab = Tab.Tasks
+                if (openTask == INBOX) {
+                    overlay = Overlay.Inbox
+                    onOpened()
+                } else {
+                    overlay = null
+                    // A task to open is taken (and cleared) by TasksScreen.
+                    if (openTask == null) onOpened()
+                }
             }
             MainActivity.TAB_AGENT -> {
-                tab = INDEX_AGENT
+                tab = Tab.Assistant
+                overlay = null
                 onOpened()
             }
         }
     }
-    Scaffold(
-        bottomBar = {
-            NavigationBar {
-                tabs.forEachIndexed { i, (label, icon) ->
-                    NavigationBarItem(selected = tab == i, onClick = { tab = i }, icon = { Icon(icon, label) }, label = { Text(label) })
+    // Each tab keeps its state (a draft, an open task) while another tab or an overlay is shown.
+    val saved = rememberSaveableStateHolder()
+    val closeOverlay = { overlay = null }
+
+    CompositionLocalProvider(LocalOpenOverlay provides { overlay = it }) {
+        when (val o = overlay) {
+            Overlay.Inbox -> Surface(Modifier.fillMaxSize()) {
+                // It has its own top bar with a back arrow, as it has inside the Tasks tab.
+                Box(Modifier.navigationBarsPadding()) { InboxScreen(onBack = closeOverlay) }
+            }
+            null -> Scaffold(
+                bottomBar = {
+                    NavigationBar {
+                        Tab.entries.forEach { t ->
+                            NavigationBarItem(selected = tab == t, onClick = { tab = t }, icon = { Icon(t.icon, t.label) }, label = { Text(t.label) })
+                        }
+                    }
+                },
+                // Each tab's own top bar takes the status bar; the bottom bar takes the navigation bar.
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            ) { padding ->
+                // Consumed, so a screen's imePadding() only adds what the bottom bar doesn't already cover.
+                Box(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()) {
+                    saved.SaveableStateProvider(tab.name) {
+                        when (tab) {
+                            Tab.Assistant -> AgentScreen(onOpenTask)
+                            Tab.Tasks -> TasksScreen(openTask, onOpened)
+                            Tab.Reminders -> RemindersScreen()
+                            Tab.Memory -> MemoryScreen()
+                            Tab.Payments -> PaymentsScreen()
+                        }
+                    }
                 }
             }
-        },
-    ) { padding ->
-        // Consumed, so a screen's imePadding() only adds what the bottom bar doesn't already cover.
-        Box(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()) {
-            when (tab) {
-                INDEX_TALK -> TalkScreen(conversation)
-                INDEX_TASKS -> TasksScreen(openTask, onOpened)
-                INDEX_AGENT -> AgentScreen(onOpenTask)
-                INDEX_HISTORY -> HistoryScreen()
-                INDEX_MEETINGS -> MeetingsScreen(openMeeting, onOpened)
-                else -> SettingsScreen()
+            else -> OverlayScreen(o.title, onBack = closeOverlay) {
+                when (o) {
+                    Overlay.Talk -> TalkScreen(conversation)
+                    Overlay.History -> HistoryScreen()
+                    Overlay.Meetings -> MeetingsScreen(openMeeting, onOpened)
+                    else -> SettingsScreen()
+                }
             }
         }
     }
 }
-
-// Indexes into the tabs list in App, in order.
-private const val INDEX_TALK = 0
-private const val INDEX_TASKS = 1
-private const val INDEX_AGENT = 2
-private const val INDEX_HISTORY = 3
-private const val INDEX_MEETINGS = 4
-private const val INDEX_SETTINGS = 5

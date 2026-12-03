@@ -79,7 +79,10 @@ fun TasksScreen(open: String? = null, onOpened: () -> Unit = {}) {
     }
     val id = openId
     when (id) {
-        null -> TaskList(onOpen = { openId = it })
+        null -> Column {
+            TabTopBar("Tasks")
+            TaskList(onOpen = { openId = it })
+        }
         INBOX -> InboxScreen(onBack = { openId = null })
         else -> TaskDetail(id, onBack = { openId = null })
     }

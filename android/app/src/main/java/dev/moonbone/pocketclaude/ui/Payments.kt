@@ -1,6 +1,5 @@
 package dev.moonbone.pocketclaude.ui
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,12 +10,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -39,8 +34,7 @@ import kotlinx.coroutines.CancellationException
  * confirmation number, and the screenshots kept from the payment page and the confirmation.
  */
 @Composable
-fun PaymentsScreen(onBack: () -> Unit) {
-    BackHandler(onBack = onBack)
+fun PaymentsScreen() {
     val context = LocalContext.current
     var list by remember { mutableStateOf<List<PurchaseRecord>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -53,10 +47,7 @@ fun PaymentsScreen(onBack: () -> Unit) {
         }
     }
     Column(Modifier.fillMaxSize()) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-            Text("Payment history", style = MaterialTheme.typography.titleLarge)
-        }
+        TabTopBar("Payments")
         val items = list
         when {
             error != null -> Text("Couldn't load the history: $error", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))

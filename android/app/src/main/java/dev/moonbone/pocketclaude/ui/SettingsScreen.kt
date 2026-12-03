@@ -21,6 +21,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import dev.moonbone.pocketclaude.Api
 import dev.moonbone.pocketclaude.Prefs
 import dev.moonbone.pocketclaude.WearSync
+import dev.moonbone.pocketclaude.agent.Places
 import dev.moonbone.pocketclaude.agent.ReminderAlarms
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -63,12 +65,52 @@ fun SettingsScreen() {
     var taskSuggestions by remember { mutableStateOf(prefs.taskSuggestions) }
     var inboxScan by remember { mutableStateOf(prefs.inboxScan) }
     var agentNotifications by remember { mutableStateOf(prefs.agentNotifications) }
+    val api = remember { Api(context) }
+    val agentState by AgentStore.state
+    val agentMissing by AgentStore.noAgent
+    var toggling by remember { mutableStateOf(false) }
+    var places by remember { mutableStateOf(Places.load(context)) }
+    // The switch shows the server's value, so it's loaded fresh when Settings opens.
+    LaunchedEffect(Unit) { AgentStore.refresh(context) }
 
     Column(
         Modifier.padding(16.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Server", style = MaterialTheme.typography.titleMedium)
+        Text("Assistant", style = MaterialTheme.typography.titleMedium)
+        val agent = agentState
+        when {
+            agentMissing -> Text("This server has no assistant.", style = MaterialTheme.typography.bodySmall)
+            agent != null -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("The assistant runs on its own", modifier = Modifier.weight(1f))
+                Switch(checked = agent.enabled, enabled = !toggling, onCheckedChange = { on ->
+                    toggling = true
+                    scope.launch {
+                        try {
+                            api.setAgentEnabled(on)
+                            AgentStore.update { it.copy(enabled = on) }
+                        } catch (e: Exception) {
+                            status = e.message ?: e.toString()
+                        }
+                        toggling = false
+                    }
+                })
+            }
+            else -> AgentStore.error.value?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Assistant notifications: approvals, reminders, what it flags", modifier = Modifier.weight(1f))
+            Switch(checked = agentNotifications, onCheckedChange = {
+                agentNotifications = it
+                prefs.agentNotifications = it
+                // Off also takes back the reminder alarms already set.
+                if (!it) ReminderAlarms.sync(context, emptyList())
+            })
+        }
+        Text("Places for reminders", style = MaterialTheme.typography.titleSmall)
+        PlacesSection(places, onPlaces = { places = it })
+
+        Text("Server", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
         OutlinedTextField(
             value = url,
             onValueChange = { url = it },
@@ -135,16 +177,7 @@ fun SettingsScreen() {
             Switch(checked = inboxScan, onCheckedChange = { inboxScan = it; prefs.inboxScan = it })
         }
 
-        Text("Assistant", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Assistant notifications: approvals, reminders, what it flags", modifier = Modifier.weight(1f))
-            Switch(checked = agentNotifications, onCheckedChange = {
-                agentNotifications = it
-                prefs.agentNotifications = it
-                // Off also takes back the reminder alarms already set.
-                if (!it) ReminderAlarms.sync(context, emptyList())
-            })
-        }
+        Text("Digital assistant app", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
         Text("Set Pocket Claude as the default digital assistant app to open it with a long press on the power button.")
         OutlinedButton(onClick = {
             context.startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

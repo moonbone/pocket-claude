@@ -1,5 +1,16 @@
 package dev.moonbone.pocketclaude.ui
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.filled.Mic
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,7 +36,6 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.EditCalendar
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Event
@@ -33,9 +43,7 @@ import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Password
 import androidx.compose.material.icons.filled.Mail
-import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ShoppingCart
@@ -52,13 +60,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -82,17 +88,13 @@ import dev.moonbone.pocketclaude.ApiException
 import dev.moonbone.pocketclaude.Prefs
 import dev.moonbone.pocketclaude.agent.AgentAction
 import dev.moonbone.pocketclaude.agent.AgentNotifier
-import dev.moonbone.pocketclaude.agent.AgentReminder
 import dev.moonbone.pocketclaude.agent.AgentRun
 import dev.moonbone.pocketclaude.agent.AgentState
 import dev.moonbone.pocketclaude.agent.ApproveEdit
 import dev.moonbone.pocketclaude.agent.FeedItem
-import dev.moonbone.pocketclaude.agent.MemoryEntry
-import dev.moonbone.pocketclaude.agent.Place
 import dev.moonbone.pocketclaude.agent.PlaceFences
 import dev.moonbone.pocketclaude.agent.Places
 import dev.moonbone.pocketclaude.agent.ReminderAlarms
-import dev.moonbone.pocketclaude.agent.ReminderPlace
 import dev.moonbone.pocketclaude.agent.calendarSpan
 import dev.moonbone.pocketclaude.agent.calendarTime
 import dev.moonbone.pocketclaude.agent.localTime
@@ -120,73 +122,93 @@ private object AgentUi {
     val runNote = mutableStateOf<String?>(null)
 }
 
+/**
+ * The agent as last loaded from `GET /agent`, one copy for the Assistant, Reminders and Memory
+ * tabs and Settings: a reminder deleted on one tab, or the switch turned off in Settings, shows
+ * on the others without waiting for their next load.
+ */
+internal object AgentStore {
+    val state = mutableStateOf<AgentState?>(null)
+    /** Oldest first, as the server sends it; shown reversed. */
+    val feed = mutableStateOf<List<FeedItem>>(emptyList())
+    /** The server has no agent (404). */
+    val noAgent = mutableStateOf(false)
+    val error = mutableStateOf<String?>(null)
+    private var seq = -1L
+    // Two tabs' loads must not interleave: each one's `since` depends on what the other merged.
+    private val lock = Mutex()
+
+    suspend fun refresh(context: Context) = lock.withLock {
+        try {
+            val api = Api(context)
+            val since = seq.takeIf { it >= 0 }
+            var s = api.agent(since)
+            // The server's data started over: load it all again.
+            if (since != null && s.seq < since) s = api.agent()
+            feed.value = if (since == null || s.seq < since) {
+                s.feed
+            } else {
+                val known = feed.value.map { it.id }.toSet()
+                (feed.value + s.feed.filter { it.id !in known }).takeLast(MAX_FEED)
+            }
+            seq = s.seq
+            state.value = s
+            noAgent.value = false
+            error.value = null
+            ReminderAlarms.sync(context, s.reminders)
+            PlaceFences.sync(context, s.reminders, Places.load(context))
+            // Seen on screen, so the sync worker doesn't notify it later.
+            val prefs = Prefs(context)
+            if (AgentNotifier.screenVisible) prefs.agentSeq = maxOf(prefs.agentSeq, s.seq)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ApiException) {
+            if (e.code == 404) noAgent.value = true else error.value = e.message
+        } catch (e: Exception) {
+            error.value = e.message ?: e.toString()
+        }
+    }
+
+    fun update(change: (AgentState) -> AgentState) {
+        state.value = state.value?.let(change)
+    }
+}
+
 private const val MAX_MESSAGE = 4000
 private const val MAX_FEED = 300
 
 /**
- * The agent: its on/off switch and runs, the approvals waiting for the owner, reminders, what it
- * remembers, and its feed of notes, briefs, results and the conversation with the owner.
+ * The agent's working screen: whether it's on and when it runs next, the approvals waiting for the
+ * owner, and its feed of notes, briefs, results and the conversation with the owner. Its switch,
+ * reminders, places and memory have their own tabs and Settings.
  */
 @Composable
 fun AgentScreen(onOpenTask: (String) -> Unit) {
     val context = LocalContext.current
     val api = remember { Api(context) }
-    val prefs = remember { Prefs(context) }
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
 
-    var state by remember { mutableStateOf<AgentState?>(null) }
-    // Oldest first, as the server sends it; shown reversed.
-    var feed by remember { mutableStateOf<List<FeedItem>>(emptyList()) }
-    var seq by remember { mutableLongStateOf(-1L) }
-    var noAgent by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val s by AgentStore.state
+    val feed by AgentStore.feed
+    val noAgent by AgentStore.noAgent
+    val error by AgentStore.error
     var draft by rememberSaveable { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var starting by remember { mutableStateOf(false) }
-    var toggling by remember { mutableStateOf(false) }
-    var showMemory by rememberSaveable { mutableStateOf(false) }
-    var showPlaces by rememberSaveable { mutableStateOf(false) }
-    var showPayments by rememberSaveable { mutableStateOf(false) }
-    var places by remember { mutableStateOf(Places.load(context)) }
-    // Actions, reminders and memory entries with a request on its way: their buttons are off meanwhile.
+    // A failed send or dictation; the refresh doesn't clear it, the next try does.
+    var note by remember { mutableStateOf<String?>(null) }
+    // Actions with a request on its way: their buttons are off meanwhile.
     val busy = remember { mutableStateListOf<String>() }
     val actionErrors = remember { mutableStateMapOf<String, String>() }
-    // Wakes the refresh loop early: after a change, or when the owner taps refresh.
+    // Wakes the refresh loop early, after a change.
     val poke = remember { Channel<Unit>(Channel.CONFLATED) }
     val run by AgentUi.run
     val runNote by AgentUi.runNote
 
-    suspend fun refresh() {
-        try {
-            val since = seq.takeIf { it >= 0 }
-            var s = api.agent(since)
-            // The server's data started over: load it all again.
-            if (since != null && s.seq < since) s = api.agent()
-            feed = if (since == null || s.seq < since) {
-                s.feed
-            } else {
-                val known = feed.map { it.id }.toSet()
-                (feed + s.feed.filter { it.id !in known }).takeLast(MAX_FEED)
-            }
-            seq = s.seq
-            state = s
-            noAgent = false
-            error = null
-            ReminderAlarms.sync(context, s.reminders)
-            PlaceFences.sync(context, s.reminders, Places.load(context))
-            // Seen on screen, so the sync worker doesn't notify it later.
-            if (AgentNotifier.screenVisible) prefs.agentSeq = maxOf(prefs.agentSeq, s.seq)
-        } catch (e: ApiException) {
-            if (e.code == 404) noAgent = true else error = e.message
-        } catch (e: Exception) {
-            error = e.message ?: e.toString()
-        }
-    }
-
     fun busyNow(): Boolean {
-        val s = state
-        return run != null || s?.running == true || s?.actions?.any { it.state == "running" } == true ||
+        val st = s
+        return run != null || st?.running == true || st?.actions?.any { it.state == "running" } == true ||
             AgentUi.tracked.values.any { it.state == "running" }
     }
 
@@ -217,9 +239,9 @@ fun AgentScreen(onOpenTask: (String) -> Unit) {
                         }
                     }
                     while (true) {
-                        refresh()
+                        AgentStore.refresh(context)
                         val wait = when {
-                            noAgent -> 5 * 60_000L
+                            AgentStore.noAgent.value -> 5 * 60_000L
                             busyNow() -> 4000L
                             else -> 20_000L
                         }
@@ -290,7 +312,7 @@ fun AgentScreen(onOpenTask: (String) -> Unit) {
                 AgentUi.tracked.remove(a.id)
                 AgentUi.edits.remove("${a.id}/subject")
                 AgentUi.edits.remove("${a.id}/body")
-                state = state?.let { s -> s.copy(actions = s.actions.filter { it.id != a.id }) }
+                AgentStore.update { st -> st.copy(actions = st.actions.filter { it.id != a.id }) }
             } catch (e: Exception) {
                 actionErrors[a.id] = e.message ?: e.toString()
             }
@@ -299,101 +321,89 @@ fun AgentScreen(onOpenTask: (String) -> Unit) {
         }
     }
 
-    fun deleteReminder(r: AgentReminder) {
-        if (r.id in busy) return
-        busy += r.id
+    fun runNow() {
+        starting = true
+        AgentUi.runNote.value = null
         scope.launch {
             try {
-                api.deleteAgentReminder(r.id)
-                state = state?.let { s -> s.copy(reminders = s.reminders.filter { it.id != r.id }) }
-                state?.let { ReminderAlarms.sync(context, it.reminders) }
+                AgentUi.run.value = api.startAgentRun()
             } catch (e: Exception) {
-                error = e.message ?: e.toString()
+                AgentUi.runNote.value = if ((e as? ApiException)?.code == 409) {
+                    "The assistant is off. Switch it on in Settings to run it."
+                } else {
+                    e.message ?: e.toString()
+                }
             }
-            busy -= r.id
+            starting = false
+            poke.trySend(Unit)
         }
     }
 
-    fun deleteMemory(m: MemoryEntry) {
-        if (m.id in busy) return
-        busy += m.id
-        scope.launch {
-            try {
-                api.deleteAgentMemory(m.id)
-                state = state?.let { s -> s.copy(memory = s.memory.filter { it.id != m.id }) }
-            } catch (e: Exception) {
-                error = e.message ?: e.toString()
+    // Dictation into the message box, by whatever speech recognizer the phone has; the text is
+    // added to the draft, for the owner to fix before sending.
+    val dictate = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val heard = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
+        when {
+            result.resultCode == Activity.RESULT_OK && !heard.isNullOrEmpty() -> {
+                draft = (if (draft.isBlank()) heard else "${draft.trimEnd()} $heard").take(MAX_MESSAGE)
+                note = null
             }
-            busy -= m.id
+            result.resultCode == Activity.RESULT_OK || result.resultCode == Activity.RESULT_CANCELED -> {}
+            // RecognizerIntent's RESULT_NO_MATCH, RESULT_NETWORK_ERROR and the like.
+            else -> note = "Couldn't make out the speech (code ${result.resultCode})."
         }
     }
 
-    val s = state
+    val st = s
+    val running = run != null || st?.running == true
     // The server's view, except where an action approved here has finished (a done one is no longer listed).
-    val serverActions = s?.actions.orEmpty()
+    val serverActions = st?.actions.orEmpty()
     val serverIds = serverActions.map { it.id }.toSet()
     val actions = serverActions.map { a -> AgentUi.tracked[a.id]?.takeIf { it.state == "done" || it.state == "failed" } ?: a } +
         AgentUi.tracked.values.filter { it.id !in serverIds && it.state in setOf("running", "done", "failed") }
     val lastTalk = feed.lastOrNull { it.kind == "owner" || it.kind == "reply" }
-    val thinking = (run != null || s?.running == true) && lastTalk?.kind == "owner"
-
-    if (showPayments) {
-        PaymentsScreen(onBack = { showPayments = false })
-        return
+    val thinking = running && lastTalk?.kind == "owner"
+    val status = when {
+        noAgent -> "Not on this server"
+        st == null -> null
+        running -> "Running…"
+        !st.enabled -> "Off"
+        else -> listOfNotNull("On", st.nextRun?.let { "next run ${localTime(it)}" }).joinToString(" · ")
     }
 
     Column(Modifier.fillMaxSize().imePadding()) {
+        TabTopBar("Assistant", status) {
+            IconButton(enabled = st != null && st.enabled && !running && !starting, onClick = { runNow() }) {
+                if (starting || running) CircularProgressIndicator(Modifier.size(20.dp)) else Icon(Icons.Default.PlayArrow, "Run now")
+            }
+        }
         LazyColumn(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.weight(1f),
         ) {
-            item(key = "status") {
-                StatusHeader(
-                    state = s,
-                    noAgent = noAgent,
-                    running = run != null || s?.running == true,
-                    starting = starting,
-                    toggling = toggling,
-                    note = runNote,
-                    onToggle = { on ->
-                        toggling = true
-                        scope.launch {
-                            try {
-                                api.setAgentEnabled(on)
-                                state = state?.copy(enabled = on)
-                            } catch (e: Exception) {
-                                error = e.message ?: e.toString()
-                            }
-                            toggling = false
-                            poke.trySend(Unit)
-                        }
-                    },
-                    onRun = {
-                        starting = true
-                        AgentUi.runNote.value = null
-                        scope.launch {
-                            try {
-                                AgentUi.run.value = api.startAgentRun()
-                            } catch (e: Exception) {
-                                AgentUi.runNote.value = if ((e as? ApiException)?.code == 409) {
-                                    "The assistant is paused. Switch it on to run it."
-                                } else {
-                                    e.message ?: e.toString()
-                                }
-                            }
-                            starting = false
-                            poke.trySend(Unit)
-                        }
-                    },
-                    onRefresh = { poke.trySend(Unit) },
-                )
+            if (noAgent) {
+                item(key = "no-agent") {
+                    Text(
+                        "This server has no assistant. It runs on the beta server; check the server URL in Settings.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+                return@LazyColumn
             }
             error?.let { item(key = "error") { Text(it, color = MaterialTheme.colorScheme.error) } }
-            if (noAgent) return@LazyColumn
-            if (s == null) {
+            note?.let { item(key = "note") { Text(it, color = MaterialTheme.colorScheme.error) } }
+            if (st == null) {
                 if (error == null) item(key = "loading") { CircularProgressIndicator() }
                 return@LazyColumn
+            }
+            runNote?.let {
+                item(key = "run-note") {
+                    SelectionContainer { Text(it, style = contentDirection(MaterialTheme.typography.bodyMedium), modifier = Modifier.fillMaxWidth()) }
+                }
+            }
+            st.lastRun?.let {
+                item(key = "last-run") { Text("Last run ${localTime(it)}", style = MaterialTheme.typography.bodySmall) }
             }
 
             if (actions.isNotEmpty()) {
@@ -408,40 +418,6 @@ fun AgentScreen(onOpenTask: (String) -> Unit) {
                         onClose = { AgentUi.tracked.remove(a.id) },
                         onOpenTask = onOpenTask,
                     )
-                }
-            }
-
-            if (s.reminders.isNotEmpty()) {
-                item(key = "reminders-title") { Text("Reminders", style = MaterialTheme.typography.titleMedium) }
-                items(s.reminders, key = { "reminder-${it.id}" }) { r ->
-                    ReminderRow(r, places, busy = r.id in busy, onDelete = { deleteReminder(r) })
-                }
-            }
-
-            item(key = "places-title") {
-                TextButton(onClick = { showPlaces = !showPlaces }) {
-                    Text(if (showPlaces) "Hide places" else "Places for reminders (${places.size})")
-                }
-            }
-            if (showPlaces) item(key = "places") { PlacesSection(places, onPlaces = { places = it }) }
-
-            item(key = "payments") {
-                TextButton(onClick = { showPayments = true }) { Text("Payment history") }
-            }
-
-            item(key = "memory-title") {
-                TextButton(onClick = { showMemory = !showMemory }) {
-                    Text(
-                        if (showMemory) "Hide what the assistant remembers" else "What the assistant remembers (${s.memory.size})",
-                    )
-                }
-            }
-            if (showMemory) {
-                if (s.memory.isEmpty()) {
-                    item(key = "memory-empty") { Text("Nothing yet. It remembers what you tell it in a message.", style = MaterialTheme.typography.bodySmall) }
-                }
-                items(s.memory, key = { "memory-${it.id}" }) { m ->
-                    MemoryRow(m, busy = m.id in busy, onDelete = { deleteMemory(m) })
                 }
             }
 
@@ -471,22 +447,39 @@ fun AgentScreen(onOpenTask: (String) -> Unit) {
                     placeholder = { Text("Write to the assistant…") },
                     textStyle = contentDirection(MaterialTheme.typography.bodyLarge),
                     maxLines = 5,
+                    trailingIcon = {
+                        IconButton(enabled = !sending, onClick = {
+                            note = null
+                            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "he-IL")
+                                .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, false)
+                            try {
+                                dictate.launch(intent)
+                            } catch (e: ActivityNotFoundException) {
+                                note = "No speech recognizer on this phone to dictate with."
+                            }
+                        }) { Icon(Icons.Default.Mic, "Dictate") }
+                    },
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(
-                    enabled = !sending && draft.isNotBlank() && s != null,
+                    enabled = !sending && draft.isNotBlank() && st != null,
                     onClick = {
                         val text = draft.trim()
                         sending = true
+                        note = null
                         scope.launch {
                             try {
                                 val sent = api.sendAgentMessage(text)
                                 draft = ""
-                                sent.item?.let { mine -> if (feed.none { it.id == mine.id }) feed = feed + mine }
+                                sent.item?.let { mine ->
+                                    if (AgentStore.feed.value.none { it.id == mine.id }) AgentStore.feed.value += mine
+                                }
                                 sent.run?.let { AgentUi.run.value = it }
                             } catch (e: Exception) {
                                 // The draft stays, to send again.
-                                error = e.message ?: e.toString()
+                                note = e.message ?: e.toString()
                             }
                             sending = false
                             poke.trySend(Unit)
@@ -502,56 +495,6 @@ fun AgentScreen(onOpenTask: (String) -> Unit) {
 
 /** Hebrew paragraphs right to left, English ones left to right, each by its own first letter. */
 internal fun contentDirection(style: TextStyle) = style.copy(textDirection = TextDirection.Content)
-
-@Composable
-private fun StatusHeader(
-    state: AgentState?,
-    noAgent: Boolean,
-    running: Boolean,
-    starting: Boolean,
-    toggling: Boolean,
-    note: String?,
-    onToggle: (Boolean) -> Unit,
-    onRun: () -> Unit,
-    onRefresh: () -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Assistant", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            IconButton(onClick = onRefresh) { Icon(Icons.Default.Refresh, "Refresh") }
-            if (state != null) {
-                Text(if (state.enabled) "On" else "Paused", style = MaterialTheme.typography.bodyMedium)
-                Spacer(Modifier.width(8.dp))
-                Switch(checked = state.enabled, enabled = !toggling, onCheckedChange = onToggle)
-            }
-        }
-        if (noAgent) {
-            Text(
-                "This server has no assistant. It runs on the beta server; check the server URL in Settings.",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            return@Column
-        }
-        if (state == null) return@Column
-        if (running) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CircularProgressIndicator(Modifier.size(16.dp))
-                Text("Working…", style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        val times = listOfNotNull(
-            state.lastRun?.let { "Last run ${localTime(it)}" },
-            state.nextRun?.takeIf { state.enabled }?.let { "next ${localTime(it)}" },
-        )
-        if (times.isNotEmpty()) Text(times.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(enabled = !running && !starting && state.enabled, onClick = onRun) {
-            if (starting) CircularProgressIndicator(Modifier.size(18.dp)) else Icon(Icons.Default.PlayArrow, null)
-            Spacer(Modifier.width(8.dp))
-            Text("Run now")
-        }
-        note?.let { SelectionContainer { Text(it, style = contentDirection(MaterialTheme.typography.bodyMedium), modifier = Modifier.fillMaxWidth()) } }
-    }
-}
 
 /**
  * A labelled value from an action's payload, shown in full and selectable. Plain text unless
@@ -847,44 +790,6 @@ private fun ActionCard(
     }
 }
 
-@Composable
-private fun ReminderRow(r: AgentReminder, places: List<Place>, busy: Boolean, onDelete: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Icon(if (r.place != null) Icons.Default.Place else Icons.Default.Alarm, null, Modifier.size(18.dp))
-        Column(Modifier.weight(1f)) {
-            val place = r.place
-            if (place == null) {
-                Text(localTime(r.at), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            } else {
-                Text(placeWhen(place), style = contentDirection(MaterialTheme.typography.labelMedium), color = MaterialTheme.colorScheme.primary)
-                // Its geofence needs the coordinates, which only the phone has.
-                if (places.none { it.id == place.id }) {
-                    Text("Place not on this phone", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
-                }
-            }
-            SelectionContainer { Text(r.text, style = contentDirection(MaterialTheme.typography.bodyMedium), modifier = Modifier.fillMaxWidth()) }
-        }
-        IconButton(enabled = !busy, onClick = onDelete) { Icon(Icons.Default.Delete, "Delete reminder") }
-    }
-}
-
-/** "When you get within 1 km of בית", "When you leave עבודה". */
-private fun placeWhen(p: ReminderPlace): String {
-    if (p.leave) return "When you leave ${p.name}"
-    val m = p.meters
-    val distance = if (m >= 1000) "${if (m % 1000 == 0) (m / 1000).toString() else "%.1f".format(m / 1000.0)} km" else "$m m"
-    return "When you get within $distance of ${p.name}"
-}
-
-@Composable
-private fun MemoryRow(m: MemoryEntry, busy: Boolean, onDelete: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        SelectionContainer(Modifier.weight(1f)) {
-            Text(m.text, style = contentDirection(MaterialTheme.typography.bodyMedium), modifier = Modifier.fillMaxWidth())
-        }
-        IconButton(enabled = !busy, onClick = onDelete) { Icon(Icons.Default.Delete, "Forget this") }
-    }
-}
 
 private data class KindLook(val icon: ImageVector, val label: String)
 
