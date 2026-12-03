@@ -199,3 +199,31 @@ fun calendarSpan(start: String, end: String): String {
     if (s != null && e != null && s.toLocalDate() == e.toLocalDate()) return "${s.format(DAY_TIME)}–${e.format(TIME)}"
     return "${calendarTime(start)} – ${calendarTime(end)}"
 }
+
+/** One purchase or bill payment in the history (GET /agent/purchases). */
+@Serializable
+data class PurchaseRecord(
+    val id: String,
+    val host: String = "",
+    val request: String? = null,
+    /** ordered, or failed (only failures that got as far as paying are listed). */
+    val status: String = "",
+    val summary: PurchaseSummary? = null,
+    val bill: PurchaseBill? = null,
+    val result: PurchaseResult? = null,
+    val shots: List<String> = emptyList(),
+    val orderShots: List<String> = emptyList(),
+    val needsCheck: Boolean = false,
+    val error: String? = null,
+    val created: String? = null,
+    val updated: String? = null,
+)
+
+@Serializable
+data class PurchaseSummary(val total: String? = null, val currency: String? = null)
+
+@Serializable
+data class PurchaseBill(val payee: String? = null, val invoice: String? = null, val from: String? = null, val subject: String? = null)
+
+@Serializable
+data class PurchaseResult(val orderNumber: String? = null, val total: String? = null, val message: String? = null)

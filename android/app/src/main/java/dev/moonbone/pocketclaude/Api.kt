@@ -430,6 +430,9 @@ class Api(context: Context) {
 
     suspend fun agentAction(id: String): AgentAction = agentJson.decodeFromString(get("/agent/actions/$id"))
 
+    /** What the assistant bought or paid, newest first. */
+    suspend fun purchases(): List<dev.moonbone.pocketclaude.agent.PurchaseRecord> = agentJson.decodeFromString(get("/agent/purchases"))
+
     /** [edit]'s text only when the owner changed it; the server then sends that instead of its draft. */
     suspend fun approveAgentAction(id: String, edit: ApproveEdit): AgentAction {
         val body = agentJson.encodeToString(ApproveEdit.serializer(), edit)

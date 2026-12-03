@@ -67,6 +67,10 @@ router.delete('/reminders/:id', (req, res) => {
   res.status(204).end();
 });
 
+router.get('/purchases', (req, res) => {
+  res.json(require('./purchases').history());
+});
+
 // A screenshot the browser took for a purchase (the cart before, the confirmation after).
 router.get('/purchases/:id/shots/:name', (req, res) => {
   const file = require('./purchases').shotPath(req.params.id, req.params.name);

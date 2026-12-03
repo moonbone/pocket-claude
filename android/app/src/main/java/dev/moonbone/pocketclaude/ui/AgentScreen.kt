@@ -147,6 +147,7 @@ fun AgentScreen(onOpenTask: (String) -> Unit) {
     var toggling by remember { mutableStateOf(false) }
     var showMemory by rememberSaveable { mutableStateOf(false) }
     var showPlaces by rememberSaveable { mutableStateOf(false) }
+    var showPayments by rememberSaveable { mutableStateOf(false) }
     var places by remember { mutableStateOf(Places.load(context)) }
     // Actions, reminders and memory entries with a request on its way: their buttons are off meanwhile.
     val busy = remember { mutableStateListOf<String>() }
@@ -336,6 +337,11 @@ fun AgentScreen(onOpenTask: (String) -> Unit) {
     val lastTalk = feed.lastOrNull { it.kind == "owner" || it.kind == "reply" }
     val thinking = (run != null || s?.running == true) && lastTalk?.kind == "owner"
 
+    if (showPayments) {
+        PaymentsScreen(onBack = { showPayments = false })
+        return
+    }
+
     Column(Modifier.fillMaxSize().imePadding()) {
         LazyColumn(
             contentPadding = PaddingValues(16.dp),
@@ -418,6 +424,10 @@ fun AgentScreen(onOpenTask: (String) -> Unit) {
                 }
             }
             if (showPlaces) item(key = "places") { PlacesSection(places, onPlaces = { places = it }) }
+
+            item(key = "payments") {
+                TextButton(onClick = { showPayments = true }) { Text("Payment history") }
+            }
 
             item(key = "memory-title") {
                 TextButton(onClick = { showMemory = !showMemory }) {

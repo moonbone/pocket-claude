@@ -285,7 +285,7 @@ private fun rememberShot(purchaseId: String, name: String): ShotState {
 
 /** The screenshots as a row of thumbnails; a tap opens the full-screen viewer at that one. */
 @Composable
-private fun ShotRow(purchaseId: String, names: List<String>, label: String = "What the browser showed") {
+internal fun ShotRow(purchaseId: String, names: List<String>, label: String = "What the browser showed") {
     if (purchaseId.isBlank() || names.isEmpty()) return
     var open by remember { mutableStateOf<Int?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

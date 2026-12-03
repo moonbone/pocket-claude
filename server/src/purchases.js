@@ -227,6 +227,10 @@ function orderPrompt(p, secrets) {
 
 const line = (v, max) => prompts.line(v, max);
 
+// The browser keeps its own copies of screenshots in /tmp and a run sometimes
+// quotes their path; the screenshots kept are the server's (purchase-shots).
+const noPaths = (s) => String(s || '').replace(/\s*\([^()]*\/tmp\/[^()]*\)/g, '').replace(/[^.!?\n]*\/tmp\/\S*[^.!?\n]*[.!?]?/g, '').replace(/\s{2,}/g, ' ').trim();
+
 function parsePrepared(raw) {
   const parsed = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1));
   const status = ['ready', 'needs_login', 'needs_code', 'failed'].includes(parsed.status) ? parsed.status : 'failed';
@@ -241,7 +245,7 @@ function parsePrepared(raw) {
     total: line(String(parsed.total ?? ''), 40),
     currency: line(parsed.currency, 10) || 'ILS',
     checkoutUrl: typeof parsed.checkoutUrl === 'string' ? parsed.checkoutUrl.slice(0, 500) : '',
-    message: prompts.text(parsed.message, 600),
+    message: noPaths(prompts.text(parsed.message, 600)),
   };
 }
 
@@ -251,7 +255,7 @@ function parseOrdered(raw) {
     status: ['ordered', 'changed', 'failed'].includes(parsed.status) ? parsed.status : 'failed',
     orderNumber: line(String(parsed.orderNumber ?? ''), 80),
     total: line(String(parsed.total ?? ''), 40),
-    message: prompts.text(parsed.message, 600),
+    message: noPaths(prompts.text(parsed.message, 600)),
   };
 }
 
@@ -281,7 +285,10 @@ let busy = false;
 
 const publicPurchase = (p) => ({
   id: p.id, host: p.host, request: p.request, by: p.by, status: p.status, summary: p.summary || null,
-  shots: p.shots || [], orderShots: p.orderShots || [], result: p.result || null, error: p.error || null,
+  bill: p.bill ? { payee: p.bill.payee, invoice: p.bill.invoice, from: p.bill.from, subject: p.bill.subject } : null,
+  updated: p.updated || p.created,
+  shots: p.shots || [], orderShots: p.orderShots || [],
+  result: p.result ? { ...p.result, message: noPaths(p.result.message) } : null, error: p.error ? noPaths(p.error) : null,
   needsCheck: p.needsCheck === true, created: p.created,
 });
 
@@ -439,4 +446,10 @@ function dismiss(action) {
   if (p && ['ready', 'needs_login', 'needs_code', 'failed'].includes(p.status)) purchases.update(p.id, { status: 'dismissed' });
 }
 
-module.exports = { start, approve, dismiss, shotPath, knownHosts, cardReady, hasThread, publicPurchase, purchases, HOST };
+// The payment history (GET /agent/purchases): what was paid or tried, newest first.
+function history() {
+  return purchases.list().filter((p) => ['ordered', 'failed'].includes(p.status) && (p.status === 'ordered' || p.result || p.needsCheck))
+    .map(publicPurchase);
+}
+
+module.exports = { start, approve, dismiss, shotPath, history, knownHosts, cardReady, hasThread, publicPurchase, purchases, HOST };
