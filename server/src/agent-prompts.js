@@ -308,10 +308,9 @@ function plannerPrompt(c) {
     '- An event_update must name an event from the calendar below that is marked "canChange": true',
     '  (the owner\'s own, with no guests), and only the keys that change.',
     '- Reminders are for a specific moment the owner should act; local time, in the future.',
-    '- Paying a bill that came by mail: work {"type": "pay_bill", "proposalId": "..."}, only for an inbox',
-    '  proposal marked "canPay": true that is clearly a bill or invoice the owner should pay. The server',
-    '  reads the email, opens its payment link and shows the owner the payment page; nothing is paid',
-    '  before they approve. Once per bill.',
+    '- Bills that came by mail: the server checks every such email itself and, for a bill, puts a',
+    '  payment card in front of the owner (with the payment page, before anything is paid). You need not',
+    '  propose it; a "canPay" mark means the server will offer it, or already has.',
     '- Buying online: work {"type": "purchase", "host": "shop.example.com", "request": "...", "taskId": null}.',
     '  The server prepares the cart in the owner\'s browser and shows the owner screenshots of the cart,',
     '  the address and the total on an approval card; nothing is paid before they approve. "host" is',
@@ -575,10 +574,12 @@ function parsePlan(raw, ctx) {
         if (!ctx.message && !(ctx.shops || []).includes(host)) return null;
         return { type: 'purchase', host, request, taskId: taskId(w.taskId) };
       }
+      // Only a proposal or task the server marked: a card is set, and no purchase for its email yet.
       if (w?.type === 'pay_bill' && typeof w.proposalId === 'string') {
-        const bill = ctx.proposals.get(w.proposalId);
-        // Only one the server marked: a card is set, and no purchase for this thread yet.
-        return bill && ctx.payable?.has(w.proposalId) ? { type: 'pay_bill', proposalId: w.proposalId } : null;
+        return ctx.proposals.get(w.proposalId) && ctx.payable?.has(w.proposalId) ? { type: 'pay_bill', proposalId: w.proposalId } : null;
+      }
+      if (w?.type === 'pay_bill' && typeof w.taskId === 'string') {
+        return ctx.billTasks?.has(w.taskId) ? { type: 'pay_bill', taskId: w.taskId } : null;
       }
       const proposal = w?.type === 'draft_reply' && typeof w.proposalId === 'string' ? ctx.proposals.get(w.proposalId) : null;
       if (proposal && GMAIL_ID.test(proposal.threadId || '')) {

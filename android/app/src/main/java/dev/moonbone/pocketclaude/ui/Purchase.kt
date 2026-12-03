@@ -105,6 +105,8 @@ internal fun PurchaseDetails(a: AgentAction) {
         // Who sent it, as Gmail gave it: the main thing to check before paying a bill from an email.
         Field("Bill from (the email's sender)", bill["from"].text())
         Field("Email subject", bill["subject"].text())
+        // The email's link went through these first (a mail tracking service, usually).
+        (bill["via"] as? JsonArray)?.joinToString(" → ") { it.text() }?.takeIf { it.isNotBlank() }?.let { Field("The link went through", "$it → ${a.field("host")}") }
         val details = listOfNotNull(
             bill["payee"].text().takeIf { it.isNotBlank() }?.let { "To: $it" },
             bill["invoice"].text().takeIf { it.isNotBlank() }?.let { "Invoice $it" },

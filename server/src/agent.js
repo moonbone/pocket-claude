@@ -77,6 +77,8 @@ const state = new Store('agent-state');
 // (tasks.js); this is the agent's own record, so a task it made is never
 // researched on the word of a server that doesn't keep the mark.
 const agentTasks = new Store('agent-tasks');
+// The emails already checked for a bill to pay (offerBills), by thread id.
+const billChecks = new Store('agent-bill-checks');
 
 const STATE = 'state';
 if (!state.get(STATE)) state.create({ id: STATE, seq: 0, enabled: true, answeredSeq: 0, briefDate: null });
@@ -316,31 +318,82 @@ async function draftReply(run, proposal, instruction) {
   return draft;
 }
 
+// Where a payment link really leads: mail links often go through a tracking
+// service first (Mi Avivim's through webversion.net to paybill.milgam.co.il).
+// Followed here by HTTP redirects only, https only, a few hops; nothing is
+// submitted. → { url, hosts } (every host on the way, the last one last).
+async function followLink(url) {
+  let current = url;
+  const hosts = [];
+  for (let hop = 0; hop < 6; hop++) {
+    hosts.push(new URL(current).hostname.toLowerCase().replace(/^www\./, ''));
+    let answer;
+    try {
+      answer = await fetch(current, { redirect: 'manual', signal: AbortSignal.timeout(10000), headers: { 'user-agent': 'Mozilla/5.0' } });
+    } catch {
+      break;
+    }
+    const location = answer.headers.get('location');
+    if (answer.status < 300 || answer.status >= 400 || !location) break;
+    const next = new URL(location, current);
+    if (next.protocol !== 'https:') break;
+    current = next.href;
+  }
+  return { url: current, hosts: [...new Set(hosts)] };
+}
+
 // A bill from the inbox: one run reads the thread (and nothing else), the
 // payment link is checked to be in the email, and the purchase flow opens it
 // and stops before paying, for the owner to see. → true when it started.
 async function payBill(run, proposal) {
-  if (!proposal) return false;
+  if (!proposal) return 'none';
   const started = Date.now();
   const { text, guard } = await runClaude({ prompt: prompts.billPrompt(proposal), ...billRun(proposal.threadId), timeout: 300000 });
   const bill = prompts.parseBill(text, prompts.threadMessages(guard.responses, proposal.threadId));
   log.info(`agent bill run=${run.id}`, `proposal=${proposal.id}`, bill ? `host=${bill.host} mismatch=${bill.mismatch}` : 'no payable bill', `ms=${Date.now() - started}`);
-  if (!bill) return false;
+  if (!bill) return 'not a bill';
+  // The page the owner sees on the card, and is asked to check, is where the link ends up.
+  const { url, hosts } = await followLink(bill.url);
+  const host = hosts[hosts.length - 1];
+  const fromHost = bill.from.split('@')[1] || '';
+  log.info(`agent bill run=${run.id}`, `link=${hosts.join(' > ')}`);
   const { error } = require('./purchases').start({
-    host: bill.host,
-    url: bill.url,
+    host,
+    url,
     request: [`Pay ${bill.payee || 'this bill'}`, bill.invoice && `invoice ${bill.invoice}`, bill.amount && `amount ${bill.amount} ${bill.currency}`].filter(Boolean).join(', '),
     by: 'agent',
-    bill: { threadId: proposal.threadId, ...bill },
+    bill: { threadId: proposal.threadId, ...bill, url, host, via: hosts.slice(0, -1), mismatch: !fromHost || prompts.baseDomain(fromHost) !== prompts.baseDomain(host) },
   });
   if (error) log.error(`agent bill run=${run.id} not started: ${error}`);
-  return !error;
+  return error ? 'busy' : 'started';
+}
+
+// Every email the owner has a task or a proposal from is checked once for a
+// bill to pay, and a bill starts the payment card: by the server, not left to
+// the planner, which sometimes only mentioned the bill. At most two a cycle;
+// one whose purchase couldn't start (another one running) is tried again.
+const BILL_CHECKS_PER_CYCLE = 2;
+async function offerBills(run, candidates) {
+  let offered = 0;
+  for (const c of candidates) {
+    if (offered >= BILL_CHECKS_PER_CYCLE) break;
+    if (billChecks.list().some((b) => b.threadId === c.threadId)) continue;
+    try {
+      const outcome = await payBill(run, c);
+      if (outcome === 'busy') break;
+      billChecks.create({ threadId: c.threadId, outcome, at: new Date().toISOString() });
+      if (outcome === 'started') offered++;
+    } catch (err) {
+      log.error(`agent bill check run=${run.id} thread=${c.threadId} failed`, err);
+    }
+  }
+  return offered;
 }
 
 // Carries out a validated plan. Every step checks again what the parser can't
 // know: duplicates of open tasks and pending actions, and the caps across the
 // planner's actions and the drafts.
-async function applyPlan(run, plan, { open, proposals, departure }) {
+async function applyPlan(run, plan, { open, proposals, departure, billTasks }) {
   const done = { notes: 0, tasks: 0, reminders: 0, memory: 0, actions: 0, research: 0, drafts: 0 };
 
   if (plan.reply) addFeed({ kind: 'reply', text: plan.reply, notify: true });
@@ -429,7 +482,8 @@ async function applyPlan(run, plan, { open, proposals, departure }) {
   await Promise.all(plan.work.map(async (w) => {
     try {
       if (w.type === 'pay_bill') {
-        if (await payBill(run, proposals.get(w.proposalId))) done.bills = (done.bills || 0) + 1;
+        const bill = w.proposalId ? proposals.get(w.proposalId) : billTasks.get(w.taskId);
+        if (await payBill(run, bill) === 'started') done.bills = (done.bills || 0) + 1;
         return;
       }
       if (w.type === 'purchase') {
@@ -600,6 +654,12 @@ async function runCycle(run) {
     const payable = new Set(purchasesMod.cardReady()
       ? proposalList.filter((p) => prompts.GMAIL_ID.test(p.threadId || '') && !purchasesMod.hasThread(p.threadId)).map((p) => p.id)
       : []);
+    // A bill the owner already made a task of (from the inbox screen) can be
+    // offered too: its notes link the email. Keyed by task id → { threadId, title }.
+    const billTasks = new Map(purchasesMod.cardReady() ? open.map((t) => {
+      const threadId = (/#all\/([0-9a-zA-Z_-]{1,64})/.exec(String(t.notes || '')) || [])[1];
+      return threadId && prompts.GMAIL_ID.test(threadId) && !purchasesMod.hasThread(threadId) ? [t.id, { id: t.id, threadId, title: t.title }] : null;
+    }).filter(Boolean) : []);
     const now = new Date();
     const brief = briefAllowed(now);
 
@@ -618,6 +678,7 @@ async function runCycle(run) {
         created: t.created,
         byAgent: agentTasks.get(t.id) ? true : undefined,
         research: researchable.has(t.id),
+        canPay: billTasks.has(t.id) || undefined,
         ownerSaid: (t.thread || []).filter((m) => m.from === 'owner').slice(-3).map((m) => clip(m.text, 300)),
       })),
       digest,
@@ -673,6 +734,7 @@ async function runCycle(run) {
         briefAllowed: brief || Boolean(departure),
         places: places(),
         payable,
+        billTasks,
         shops: require('./purchases').knownHosts(),
         memoryAllowed: message,
         message,
@@ -689,7 +751,13 @@ async function runCycle(run) {
     }));
     if (message && !plan.reply) log.error(`agent plan run=${run.id} has no reply to the owner`);
 
-    const done = await applyPlan(run, plan, { open, proposals, departure });
+    const done = await applyPlan(run, plan, { open, proposals, departure, billTasks });
+    // Bills: every email with a task or proposal, checked once (offerBills).
+    const billCandidates = [
+      ...proposalList.filter((p) => payable.has(p.id)),
+      ...billTasks.values(),
+    ].filter((c) => !require('./purchases').hasThread(c.threadId));
+    done.bills = (done.bills || 0) + await offerBills(run, billCandidates);
     // The evening slot of a tidy day also tidies, after its own work.
     let tidied = null;
     if (run.kind === 'slot' && tidyDue(new Date())) {

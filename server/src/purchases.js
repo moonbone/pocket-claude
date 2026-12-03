@@ -89,7 +89,9 @@ function setLogin(host, username, password) {
 }
 
 const cardReady = () => Boolean(process.env.PC_CARD_NUMBER);
-const hasThread = (threadId) => purchases.list().some((p) => p.bill?.threadId === threadId);
+// A bill is offered once; again only if preparing failed (nothing was paid or tried).
+const hasThread = (threadId) => purchases.list().some((p) => p.bill?.threadId === threadId
+  && !(p.status === 'failed' && !p.needsCheck && !p.result));
 
 function secretsFor(p, { card }) {
   // A payment page asks the payer's name, email and phone, not an address.
@@ -136,9 +138,9 @@ function prepareBillPrompt(p, secrets) {
     'where the next step is entering card details or confirming the payment.',
     '',
     `1. Open ${b.url}`,
-    '2. If the page asks who pays (name, email, phone), fill them with the placeholders. If it asks',
-    '   for an amount and the bill below gives one, enter exactly that; if it gives none, stop with',
-    '   status "failed" and say the amount is missing. Do not sign up for anything.',
+    '2. If the page asks who pays (name, email, phone), fill them with the placeholders. The amount',
+    '   is usually on the page itself (the bill below may not have it). If the page asks you to type an',
+    '   amount and none is given anywhere, stop with status "failed" and say so. Do not sign up for anything.',
     '3. On the last page before payment, take screenshots that together show the payee, what is',
     '   paid (invoice, period), and the amount to be charged. Take them last.',
     '',
@@ -206,7 +208,8 @@ function orderPrompt(p, secrets) {
     `   and a total of exactly ${s.total} ${s.currency}. If anything differs (an item, a`,
     '   quantity, the total, the address), do NOT pay: stop with status "changed" and say what',
     '   differs.',
-    '3. Pay with the card placeholders, in the payment form only. Do not save the card, do not',
+    '3. Pay with the card placeholders, in the payment form only. Tick a box only if paying needs it',
+    '   (terms or privacy consent); never a newsletter or marketing one. Do not save the card, do not',
     '   sign up for anything. Place the order.',
     '4. On the confirmation page, take a screenshot showing the order number and the total.',
     '',
@@ -339,7 +342,7 @@ async function prepare(id) {
         ...(p.bill && {
           bill: {
             from: p.bill.from, subject: p.bill.subject, payee: p.bill.payee, invoice: p.bill.invoice,
-            amountInMail: p.bill.amount, currency: p.bill.currency, due: p.bill.due, mismatch: p.bill.mismatch,
+            amountInMail: p.bill.amount, currency: p.bill.currency, due: p.bill.due, mismatch: p.bill.mismatch, via: p.bill.via || [],
           },
         }),
       },
