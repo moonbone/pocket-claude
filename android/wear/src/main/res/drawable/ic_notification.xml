@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app's owl in orbit as a status bar icon: one color (the system tints it), the eyes cut
+     out of the head. Drawn on the launcher icon's 200 units, scaled into 24dp. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <group android:scaleX="0.16" android:scaleY="0.16" android:translateX="-4" android:translateY="-4">
+        <path android:pathData="M30,128 A74,30 -20 0 1 170,74" android:strokeColor="#FFFFFFFF" android:strokeWidth="9" android:strokeAlpha="0.6" android:strokeLineCap="round" />
+        <path android:pathData="M62,74 L80,56 L100,68 L120,56 L138,74 V122 Q138,150 100,154 Q62,150 62,122 ZM68,98a15,15 0 1,0 30,0a15,15 0 1,0 -30,0zM102,98a15,15 0 1,0 30,0a15,15 0 1,0 -30,0z" android:fillColor="#FFFFFFFF" android:fillType="evenOdd" />
+        <path android:pathData="M80,95a6,6 0 1,0 12,0a6,6 0 1,0 -12,0zM114,95a6,6 0 1,0 12,0a6,6 0 1,0 -12,0z" android:fillColor="#FFFFFFFF" />
+        <path android:pathData="M170,74 A74,30 -20 0 1 30,128" android:strokeColor="#FFFFFFFF" android:strokeWidth="9" android:strokeLineCap="round" />
+        <path android:pathData="M155,92a11,11 0 1,0 22,0a11,11 0 1,0 -22,0z" android:fillColor="#FFFFFFFF" />
+    </group>
+</vector>

@@ -60,7 +60,7 @@ class KeepAddWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             "Couldn't add to “${list.note}”" to (list.error ?: "unknown error")
         }
         val notification = NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(R.drawable.ic_mic)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))

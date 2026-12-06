@@ -76,7 +76,7 @@ object AgentNotifier {
         if (!allowed(context)) return
         channels(context)
         val notification = NotificationCompat.Builder(context, CHANNEL_REMINDERS)
-            .setSmallIcon(R.drawable.ic_mic)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("Reminder")
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
@@ -97,7 +97,7 @@ object AgentNotifier {
             for (item in items) {
                 val (title, text) = describe(item)
                 val notification = NotificationCompat.Builder(context, CHANNEL)
-                    .setSmallIcon(R.drawable.ic_mic)
+                    .setSmallIcon(R.drawable.ic_notification)
                     .setContentTitle(title)
                     .setContentText(text)
                     .setStyle(NotificationCompat.BigTextStyle().bigText(text))
@@ -122,7 +122,7 @@ object AgentNotifier {
         }
         if (items.size > 6) style.setSummaryText("+${items.size - 6} more")
         val notification = NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(R.drawable.ic_mic)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText("Tap to open the assistant")
             .setStyle(style)

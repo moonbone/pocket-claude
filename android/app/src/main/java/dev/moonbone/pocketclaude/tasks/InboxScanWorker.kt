@@ -65,7 +65,7 @@ class InboxScanWorker(context: Context, params: WorkerParameters) : CoroutineWor
         )
         val text = if (found == 1) "1 new task from your email. Tap to add or dismiss it." else "$found new tasks from your email. Tap to choose which to add."
         val notification = NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(R.drawable.ic_mic)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("Tasks from your inbox")
             .setContentText(text)
             .setNumber(pending)

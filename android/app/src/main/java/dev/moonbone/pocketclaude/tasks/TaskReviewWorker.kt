@@ -61,7 +61,7 @@ class TaskReviewWorker(context: Context, params: WorkerParameters) : CoroutineWo
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val notification = NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(R.drawable.ic_mic)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("Your tasks")
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
