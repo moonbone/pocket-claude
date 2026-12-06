@@ -33,8 +33,8 @@ Every Claude call is `runClaude()`: `claude -p` inside a bwrap sandbox (`sandbox
 - The claude.ai connectors (Gmail, Calendar, Docs, Drive, Sheets, Dropbox) load only
   with `calendar: true` (it mounts a copy of `~/.claude.json` and the OAuth
   credentials; the name is historical). Without it no connector tool exists.
-- `dateContext()` goes into every prompt: local date and time, and that the owner
-  owner context from PC_OWNER_CONTEXT.
+- `dateContext()` goes into every prompt: local date and time, and `PC_OWNER_CONTEXT`
+  from `server/.env` (personal facts every run should know).
 - To see which connector tools exist, run `runClaude` with `calendar: true` and ask
   it to list its `mcp__` tools.
 
@@ -89,7 +89,7 @@ read-only tools only.
   `POST /agent/actions/:id/approve`, on the text the owner read. A failed action
   that may have gone out anyway is marked `needsCheck` and needs `confirmRetry` to
   run again. It reaches the task
-  list only through `backend.js` (HTTP to the stable server in the beta).
+  list through `backend.js`.
 - **Home screen widget** (`tasks/TasksWidget.kt`), **meetings** (`meetings.js`),
   **Keep list** (`keep.js`), **coffee machine** (`home.js`), **watch app** (`android/wear`).
 
@@ -97,24 +97,21 @@ read-only tools only.
 
 - Build the release APK (R8, about 4 MB): `cd android && ./gradlew -q :app:assembleRelease`
   → `app/build/outputs/apk/release/app-release.apk`. The debug APK is too big to send.
-- The phone is a Pixel 8 Pro on Android 17, on home Wi-Fi at 192.168.1.y. Use the SDK
-  adb: `~/Android/Sdk/platform-tools/adb` (the pacman adb has no mDNS).
-  - `adb mdns services` shows the phone (`adb-PHONE-SERIAL-…`) only while Wireless
-    debugging is on. It usually connects by itself a few seconds later; `adb devices`
-    then lists it by its mDNS name. `adb connect ip:port` often fails even then.
+- The build needs `android/.env` (git-ignored; `android/.env.example`): the server's
+  public URL and the laptop's LAN address. The phone and the watch (models, addresses,
+  serials) are in `CLAUDE.local.md`, which is not in git. Use the SDK adb:
+  `~/Android/Sdk/platform-tools/adb` (the pacman adb has no mDNS).
+  - `adb mdns services` shows a device only while Wireless debugging is on. It usually
+    connects by itself a few seconds later; `adb devices` then lists it by its mDNS
+    name. `adb connect ip:port` often fails even then; restarting the adb server
+    (`adb kill-server; adb start-server`) usually helps.
   - If it won't connect, the owner opens "Pair device with pairing code" and sends
     the code: `adb pair <ip:pairing-port> <code>` while that dialog is open.
-  - Another device (192.168.1.z, `WATCH-SERIAL`) may be connected too: always pass
-    `-s` with the phone's serial.
+  - The watch may be connected too: always pass `-s` with the device's serial.
 - Install: `adb -s <phone> install -r app-release.apk`. Then check the assistant role:
   `adb shell cmd role get-role-holders android.app.role.ASSISTANT` must print
   `dev.moonbone.pocketclaude`. A manifest change can reset it to Google; fix with
   `adb shell cmd role add-role-holder android.app.role.ASSISTANT dev.moonbone.pocketclaude 0`.
-- The beta apps: `./gradlew -q :app:assembleBeta :wear:assembleBeta` →
-  `app/build/outputs/apk/beta/app-beta.apk`, package `dev.moonbone.pocketclaude.beta`,
-  installed next to the stable app (`adb install -r`, no uninstall). The assistant role
-  stays with the stable package. For adb commands on the beta use its package name
-  with the same class names: `-n dev.moonbone.pocketclaude.beta/dev.moonbone.pocketclaude.MainActivity`.
 - To look at a screen: `adb shell am start -f 0x34000000 -n dev.moonbone.pocketclaude/.MainActivity --es tab tasks --es task <id|inbox>`
   (the flags make the intent reach the running activity), then
   `adb exec-out screencap -p > shot.png`. Check what's on screen before any tap or

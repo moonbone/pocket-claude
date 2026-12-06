@@ -2,6 +2,7 @@ package dev.moonbone.pocketclaude.ui
 
 import android.content.Intent
 import android.provider.Settings
+import dev.moonbone.pocketclaude.DEFAULT_HOME_URL
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -115,7 +116,7 @@ fun SettingsScreen() {
             value = url,
             onValueChange = { url = it },
             label = { Text("Server URL") },
-            supportingText = { Text("Default: the CloudFront https URL (works anywhere). On home Wi-Fi http://192.168.1.x:8788 also works.") },
+            supportingText = { Text("Default: the CloudFront https URL (works anywhere). On home Wi-Fi $DEFAULT_HOME_URL also works.") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )

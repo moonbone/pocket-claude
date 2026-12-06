@@ -123,6 +123,6 @@ class Prefs(context: Context) {
         set(value) = prefs.edit { putBoolean("speakReplies", value) }
 }
 
-const val DEFAULT_HOME_URL = "http://192.168.1.x:8788"
+val DEFAULT_HOME_URL: String = BuildConfig.DEFAULT_HOME_URL
 
 fun localeTag(lang: String) = if (lang == "en") "en-US" else "he-IL"
