@@ -42,7 +42,7 @@ class Settings(context: Context) {
         }
 
     companion object {
-        const val DEFAULT_SERVER_URL = "https://xxxxxxxx.cloudfront.net"
+        val DEFAULT_SERVER_URL: String = BuildConfig.DEFAULT_SERVER_URL
         private val _version = MutableStateFlow(0)
 
         /** Bumped on every change, so open screens pick up a token that just arrived. */

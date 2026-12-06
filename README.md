@@ -117,7 +117,7 @@ address: nothing new to forward.
 cd android
 ./gradlew assembleDebug                 # app/build/outputs/apk/debug/app-debug.apk
 ./gradlew installDebug                  # phone paired over Wireless debugging
-./gradlew assembleDebug -Ppocket.serverUrl=https://…   # different default server URL
+./gradlew assembleDebug -Ppocket.serverUrl=https://…   # or POCKET_SERVER_URL in android/.env (see .env.example)
 ```
 
 On first launch, open **Settings** and paste `POCKET_TOKEN` from `server/.env`. Then

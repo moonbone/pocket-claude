@@ -5,6 +5,22 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+// The server's public address is not in the code: it comes from -Ppocket.serverUrl, the
+// POCKET_SERVER_URL environment variable, or POCKET_SERVER_URL in android/.env (git-ignored).
+// Without it the build stops, rather than make an app that can't reach anything.
+fun serverUrl(): String {
+    providers.gradleProperty("pocket.serverUrl").orNull?.takeIf { it.isNotBlank() }?.let { return it }
+    System.getenv("POCKET_SERVER_URL")?.takeIf { it.isNotBlank() }?.let { return it }
+    val env = rootProject.file(".env")
+    if (env.exists()) {
+        env.readLines().map { it.trim() }.firstOrNull { it.startsWith("POCKET_SERVER_URL=") }
+            ?.substringAfter('=')?.trim()?.trim('"')?.takeIf { it.isNotBlank() }?.let { return it }
+    }
+    throw GradleException("Set POCKET_SERVER_URL in android/.env (see android/.env.example), the environment, or -Ppocket.serverUrl")
+}
+
+val serverUrl = serverUrl()
+
 android {
     namespace = "dev.moonbone.pocketclaude.wear"
     compileSdk = 35
@@ -20,6 +36,7 @@ android {
         // Library strings in other languages are most of resources.arsc.
         resourceConfigurations += listOf("en", "iw")
         buildConfigField("String", "API_PATH", "\"/pc/api\"")
+        buildConfigField("String", "DEFAULT_SERVER_URL", "\"$serverUrl\"")
     }
 
     buildTypes {
