@@ -1,5 +1,7 @@
 package dev.moonbone.pocketclaude.ui
 
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.statusBarsPadding
 import dev.moonbone.pocketclaude.TaskSummary
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
@@ -314,9 +316,17 @@ private fun TaskDetail(id: String, onBack: () -> Unit) {
     }
 
     Column(Modifier.fillMaxSize().imePadding()) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
+        // The tab's content runs under the status bar (each tab's top bar makes room for it), so
+        // this header, which isn't a top bar, makes its own.
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.statusBarsPadding().padding(horizontal = 4.dp)) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-            Text(t?.title ?: "Task", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            Text(
+                t?.title ?: "Task",
+                style = contentDirection(MaterialTheme.typography.titleLarge),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
             IconButton(enabled = t != null, onClick = { editing = true }) { Icon(Icons.Default.Edit, "Edit") }
         }
         LazyColumn(
