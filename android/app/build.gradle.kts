@@ -127,6 +127,7 @@ dependencies {
     implementation(libs.androidx.glance.material3)
     implementation(libs.play.services.wearable)
     implementation(libs.play.services.location)
+    implementation(libs.androidx.car.app)
     implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)
 }

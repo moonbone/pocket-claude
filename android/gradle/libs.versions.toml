@@ -19,6 +19,7 @@ wearComplications = "1.2.1"
 wearOngoing = "1.1.0"
 wearInput = "1.2.0"
 concurrentFutures = "1.2.0"
+carApp = "1.7.0"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -46,6 +47,7 @@ wear-complications-data-source = { module = "androidx.wear.watchface:watchface-c
 wear-ongoing = { module = "androidx.wear:wear-ongoing", version.ref = "wearOngoing" }
 wear-input = { module = "androidx.wear:wear-input", version.ref = "wearInput" }
 androidx-concurrent-futures = { module = "androidx.concurrent:concurrent-futures-ktx", version.ref = "concurrentFutures" }
+androidx-car-app = { module = "androidx.car.app:app", version.ref = "carApp" }
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 

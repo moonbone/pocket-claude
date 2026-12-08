@@ -49,6 +49,29 @@
             </intent-filter>
         </activity>
 
+        <!-- Android Auto: the assistant's notifications are read out and answered by voice, and the
+             car screen (PocketCarAppService) shows what is waiting and records a message. -->
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+        <meta-data
+            android:name="androidx.car.app.minCarApiLevel"
+            android:value="1" />
+
+        <service
+            android:name=".car.PocketCarAppService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="androidx.car.app.CarAppService" />
+                <category android:name="androidx.car.app.category.IOT" />
+            </intent-filter>
+        </service>
+
+        <!-- Reply and Mark as read on the assistant's notifications. -->
+        <receiver
+            android:name=".agent.AssistantReplyReceiver"
+            android:exported="false" />
+
         <!-- Share → Pocket Claude: a photo of a handwritten list, added to a Google Keep note. -->
         <activity
             android:name=".keep.KeepShareActivity"

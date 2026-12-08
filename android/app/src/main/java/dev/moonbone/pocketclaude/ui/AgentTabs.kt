@@ -196,7 +196,7 @@ private fun ReminderRow(r: AgentReminder, places: List<Place>, busy: Boolean, on
 }
 
 /** "When you get within 1 km of בית", "When you leave עבודה". */
-private fun placeWhen(p: ReminderPlace): String {
+internal fun placeWhen(p: ReminderPlace): String {
     if (p.leave) return "When you leave ${p.name}"
     val m = p.meters
     val distance = if (m >= 1000) "${if (m % 1000 == 0) (m / 1000).toString() else "%.1f".format(m / 1000.0)} km" else "$m m"

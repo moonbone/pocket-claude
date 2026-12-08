@@ -16,10 +16,15 @@ import dev.moonbone.pocketclaude.R
 
 /** The agent's notifications: what it flagged in the feed, and reminders at their time. */
 object AgentNotifier {
-    private const val CHANNEL = "agent"
-    private const val CHANNEL_REMINDERS = "agent-reminders"
+    internal const val CHANNEL = "agent"
+    internal const val CHANNEL_REMINDERS = "agent-reminders"
     private const val TAG = "agent"
     private const val TAG_REMINDER = "agent-reminder"
+    /**
+     * What Android Auto can read aloud and answer by voice: shown as messages from the assistant,
+     * with Reply. Approval cards (`action`) stay plain: approving is done on the phone only.
+     */
+    private val CONVERSATIONAL = setOf("reply", "reminder", "brief", "note", "result", "error")
     /** More than this many new items become one summary notification. */
     private const val MAX_SEPARATE = 3
     /** How long a notified reminder id is remembered: well past any feed item that could follow it. */
@@ -32,7 +37,7 @@ object AgentNotifier {
     @Volatile
     var screenVisible = false
 
-    private fun allowed(context: Context) =
+    internal fun allowed(context: Context) =
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     private fun channels(context: Context) {
@@ -45,7 +50,7 @@ object AgentNotifier {
         )
     }
 
-    private fun openAssistant(context: Context): PendingIntent = PendingIntent.getActivity(
+    internal fun openAssistant(context: Context): PendingIntent = PendingIntent.getActivity(
         context,
         2,
         Intent(context, MainActivity::class.java)
@@ -75,15 +80,14 @@ object AgentNotifier {
     fun reminder(context: Context, id: String, text: String) {
         if (!allowed(context)) return
         channels(context)
-        val notification = NotificationCompat.Builder(context, CHANNEL_REMINDERS)
+        val builder = NotificationCompat.Builder(context, CHANNEL_REMINDERS)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Reminder")
-            .setContentText(text)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(openAssistant(context))
             .setAutoCancel(true)
+        val thread = AssistantMessaging.Thread(CHANNEL_REMINDERS, TAG_REMINDER, id.hashCode(), "תזכורת: $text", System.currentTimeMillis())
+        val notification = AssistantMessaging.decorate(context, builder, thread)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .build()
         NotificationManagerCompat.from(context).notify(TAG_REMINDER, id.hashCode(), notification)
     }
@@ -96,14 +100,19 @@ object AgentNotifier {
         if (items.size <= MAX_SEPARATE) {
             for (item in items) {
                 val (title, text) = describe(item)
-                val notification = NotificationCompat.Builder(context, CHANNEL)
+                val builder = NotificationCompat.Builder(context, CHANNEL)
                     .setSmallIcon(R.drawable.ic_notification)
-                    .setContentTitle(title)
-                    .setContentText(text)
-                    .setStyle(NotificationCompat.BigTextStyle().bigText(text))
                     .setContentIntent(openAssistant(context))
                     .setAutoCancel(true)
-                    .build()
+                val notification = if (item.kind in CONVERSATIONAL) {
+                    val thread = AssistantMessaging.Thread(CHANNEL, TAG, item.seq.toInt(), messageText(item), System.currentTimeMillis())
+                    AssistantMessaging.decorate(context, builder, thread).build()
+                } else {
+                    builder.setContentTitle(title)
+                        .setContentText(text)
+                        .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                        .build()
+                }
                 manager.notify(TAG, item.seq.toInt(), notification)
             }
             return
@@ -137,6 +146,17 @@ object AgentNotifier {
     fun cancelFeed(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
         runCatching { manager.activeNotifications.filter { it.tag == TAG }.forEach { manager.cancel(TAG, it.id) } }
+    }
+
+    /** One message for the car to read: the answer itself, or the title and then the text. */
+    private fun messageText(item: FeedItem): String {
+        val title = item.title.orEmpty().trim()
+        val text = item.text.orEmpty().trim()
+        return when {
+            item.kind == "reply" || title.isEmpty() -> text.ifEmpty { title }
+            text.isEmpty() -> title
+            else -> "$title\n$text"
+        }
     }
 
     private fun describe(item: FeedItem): Pair<String, String> {

@@ -196,7 +196,7 @@ class Listener(
     }
 }
 
-private const val RATE = 16_000
+const val RATE = 16_000
 
 // End-pointing, in 100 ms chunks. A 2 s pause ends the request: shorter cut
 // people off while they thought mid-sentence.
@@ -210,6 +210,57 @@ private const val MIN_KEEP = 250.0
 private const val MAX_FLOOR = 1500.0
 
 /**
+ * Decides when an utterance is over, from the loudness of each 100 ms chunk. Shared by the
+ * phone's microphone ([recordUtterance]) and the car's (the car screen).
+ */
+class Endpointer {
+    var chunks = 0
+        private set
+    var noiseFloor = Double.MAX_VALUE
+        private set
+    var peak = 0.0
+        private set
+    var spoke = false
+        private set
+    private var quietChunks = 0
+
+    /** The reason to stop after this chunk, or null to go on. */
+    fun feed(rms: Double): String? = step(rms) ?: if (chunks >= MAX_CHUNKS) "max length" else null
+
+    private fun step(rms: Double): String? {
+        chunks++
+        peak = maxOf(peak, rms)
+        // The first 100 ms can hold the start buzz or the tap; skip it. Until
+        // speech starts, the quietest moment so far is the room's noise level,
+        // capped so that talking straight away can't pass for background noise.
+        if (chunks == 1) return null
+        if (!spoke) noiseFloor = minOf(noiseFloor, rms, MAX_FLOOR)
+        if (chunks <= 4) return null
+        // Hysteresis: speech must be clearly loud to start, but softer words
+        // and trailing syllables still count as talking once it has.
+        val talking = if (spoke) rms > maxOf(noiseFloor * KEEP_FACTOR, MIN_KEEP) else rms > maxOf(noiseFloor * START_FACTOR, MIN_START)
+        if (talking) {
+            spoke = true
+            quietChunks = 0
+        } else if (spoke && ++quietChunks >= END_QUIET_CHUNKS) {
+            return "pause"
+        }
+        if (!spoke && chunks >= NO_SPEECH_CHUNKS) return "no speech"
+        return null
+    }
+}
+
+/** Loudness (RMS) of [count] little-endian 16-bit samples held in [bytes]. */
+fun pcmRms(bytes: ByteArray, count: Int): Double {
+    var sum = 0.0
+    for (i in 0 until count) {
+        val v = ((bytes[2 * i + 1].toInt() shl 8) or (bytes[2 * i].toInt() and 0xff)).toShort().toDouble()
+        sum += v * v
+    }
+    return if (count == 0) 0.0 else sqrt(sum / count)
+}
+
+/**
  * Records one utterance as 16 kHz mono WAV. Ends after a 2 s pause once
  * speech has started, at 30 s, or when [stop] is set. Returns null if nobody
  * spoke within 8 s.
@@ -221,21 +272,16 @@ private fun recordUtterance(stop: AtomicBoolean): ByteArray? {
     val rec = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuffer, chunk * 4))
     val pcm = ByteArrayOutputStream()
     val buf = ShortArray(chunk)
-    var noiseFloor = Double.MAX_VALUE
-    var peak = 0.0
-    var spoke = false
-    var quietChunks = 0
-    var chunks = 0
+    val end = Endpointer()
     var ended = "max length"
     try {
         rec.startRecording()
-        while (!stop.get() && chunks < MAX_CHUNKS) {
+        while (!stop.get()) {
             val n = rec.read(buf, 0, chunk)
             if (n <= 0) {
                 ended = "read error"
                 break
             }
-            chunks++
             val bytes = ByteBuffer.allocate(n * 2).order(ByteOrder.LITTLE_ENDIAN)
             var sum = 0.0
             for (i in 0 until n) {
@@ -243,36 +289,16 @@ private fun recordUtterance(stop: AtomicBoolean): ByteArray? {
                 sum += buf[i].toDouble() * buf[i]
             }
             pcm.write(bytes.array())
-            val rms = sqrt(sum / n)
-            peak = maxOf(peak, rms)
-            // The first 100 ms can hold the start buzz or the tap; skip it. Until
-            // speech starts, the quietest moment so far is the room's noise level,
-            // capped so that talking straight away can't pass for background noise.
-            if (chunks == 1) continue
-            if (!spoke) noiseFloor = minOf(noiseFloor, rms, MAX_FLOOR)
-            if (chunks <= 4) continue
-            // Hysteresis: speech must be clearly loud to start, but softer words
-            // and trailing syllables still count as talking once it has.
-            val talking = if (spoke) rms > maxOf(noiseFloor * KEEP_FACTOR, MIN_KEEP) else rms > maxOf(noiseFloor * START_FACTOR, MIN_START)
-            if (talking) {
-                spoke = true
-                quietChunks = 0
-            } else if (spoke && ++quietChunks >= END_QUIET_CHUNKS) {
-                ended = "pause"
-                break
-            }
-            if (!spoke && chunks >= NO_SPEECH_CHUNKS) {
-                ended = "no speech"
-                break
-            }
+            ended = end.feed(sqrt(sum / n)) ?: continue
+            break
         }
         if (stop.get()) ended = "stopped"
     } finally {
         rec.stop()
         rec.release()
-        Log.i(TAG, "recorded ${chunks * 100} ms, ended=$ended noise=${noiseFloor.toInt()} peak=${peak.toInt()} spoke=$spoke")
+        Log.i(TAG, "recorded ${end.chunks * 100} ms, ended=$ended noise=${end.noiseFloor.toInt()} peak=${end.peak.toInt()} spoke=${end.spoke}")
     }
-    if (!spoke && !stop.get()) return null
+    if (!end.spoke && !stop.get()) return null
     return wav(pcm.toByteArray())
 }
 
@@ -283,7 +309,8 @@ private fun recordUtterance(stop: AtomicBoolean): ByteArray? {
 @RequiresPermission(Manifest.permission.RECORD_AUDIO)
 suspend fun recordDictation(stop: AtomicBoolean): ByteArray? = withContext(Dispatchers.IO) { recordUtterance(stop) }
 
-private fun wav(pcm: ByteArray): ByteArray {
+/** 16 kHz mono 16-bit [pcm] with a WAV header, which is what the server's `/voice` takes. */
+fun wav(pcm: ByteArray): ByteArray {
     val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
         put("RIFF".toByteArray()); putInt(36 + pcm.size); put("WAVE".toByteArray())
         put("fmt ".toByteArray()); putInt(16); putShort(1); putShort(1); putInt(RATE); putInt(RATE * 2); putShort(2); putShort(16)
