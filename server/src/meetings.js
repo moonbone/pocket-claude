@@ -85,7 +85,7 @@ async function processMeeting(id) {
       }
       // No tools at all, and no calendar: nothing a participant says can make
       // this run act. Acting on an item is a separate, owner-initiated request.
-      const raw = await runClaude({ prompt: summaryPrompt(meeting), tools: [], timeout: 600000 });
+      const raw = await runClaude({ kind: 'meeting summary', prompt: summaryPrompt(meeting), tools: [], timeout: 600000 });
       const { summary, actionItems } = parseSummary(raw);
       meetings.update(id, {
         status: 'done',

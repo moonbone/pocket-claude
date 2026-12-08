@@ -112,7 +112,7 @@ function parseRoute(raw) {
 
 async function route(text) {
   try {
-    return parseRoute(await runClaude({ prompt: routerPrompt(text), ...ROUTER_RUN, timeout: 60000 }));
+    return parseRoute(await runClaude({ kind: 'voice router', prompt: routerPrompt(text), ...ROUTER_RUN, timeout: 60000 }));
   } catch (err) {
     log.error('voice routing failed, sending to the assistant', err);
     return { route: 'assistant', quickPart: null };

@@ -178,6 +178,7 @@ async function launchHandoff(reply, source, screen) {
 
 async function assist({ text, lang, source = 'voice', meeting = null, screen = null }) {
   const raw = await runClaude({
+    kind: 'voice helper',
     prompt: buildPrompt({ text, lang, source, meeting, screen }),
     allowedTools: ALLOWED_TOOLS,
     ...(screen && { tools: ['WebSearch'] }),

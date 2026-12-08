@@ -62,6 +62,21 @@ app.use('/pc/api', authorize);
 // the bearer again itself. JWTs are still minted only here (see proxy.js).
 app.use('/pc/beta/api', authorize, proxyTo(BETA_URL));
 
+// Which Claude model and effort every run uses (claude-settings.js).
+app.get('/pc/api/settings/claude', (req, res) => res.json(require('./claude-settings').view()));
+app.patch('/pc/api/settings/claude', express.json(), (req, res) => {
+  const out = require('./claude-settings').update(req.body || {});
+  if (out.error) return res.status(400).json(out);
+  log.info('claude settings', `model=${out.model}`, `effort=${out.effort}`);
+  res.json(out);
+});
+
+// What the Claude runs used (usage.js), for the app's Usage screen.
+app.get('/pc/api/usage', (req, res) => {
+  const days = Math.min(30, Math.max(1, Number.parseInt(req.query.days, 10) || 7));
+  res.json(require('./usage').summary(days));
+});
+
 app.get('/pc/api/health', (req, res) => res.json({ ok: true, auth: req.auth }));
 
 // The agent (agent.js); its routes check nothing more than the auth above.

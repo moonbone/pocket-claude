@@ -162,6 +162,7 @@ async function runReview(id, open) {
   try {
     // The tasks are the owner's own words; still no file or shell access.
     const raw = await runClaude({
+      kind: 'task review',
       prompt: reviewPrompt(open, lastMessage()),
       tools: ['WebSearch'],
       allowedTools: ['WebSearch'],
@@ -247,6 +248,7 @@ function parseReply(raw) {
 async function runReply(id) {
   try {
     const raw = await runClaude({
+      kind: 'task reply',
       prompt: replyPrompt(tasks.get(id)),
       tools: ['WebSearch'],
       // The list and why: task-tools.js.

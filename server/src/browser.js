@@ -84,7 +84,7 @@ function runBrowser({ prompt, hosts, secrets = {}, timeout = 900000 }) {
     '--settings', JSON.stringify(settings),
     '--disable-slash-commands',
     '--no-session-persistence',
-    '--model', process.env.PC_MODEL || 'opus',
+    '--model', require('./claude-settings').current().model,
   ];
   const done = () => fs.rm(work, { recursive: true, force: true }, () => {});
   return new Promise((resolve, reject) => {
@@ -108,6 +108,14 @@ function runBrowser({ prompt, hosts, secrets = {}, timeout = 900000 }) {
       } catch {
         return reject(Object.assign(new Error(`claude output is not JSON: ${stdout.slice(-300)}`), { guard: seen }));
       }
+      // Its json result has the run's totals (no per-turn context here).
+      const u = result.usage || {};
+      require('./usage').record({
+        kind: 'purchase browser', model: Object.keys(result.modelUsage || {})[0] || '', ok: !result.is_error,
+        inputTokens: u.input_tokens || 0, outputTokens: u.output_tokens || 0,
+        cacheReadTokens: u.cache_read_input_tokens || 0, cacheWriteTokens: u.cache_creation_input_tokens || 0,
+        context: 0, costUsd: result.total_cost_usd || 0, ms: result.duration_ms || 0, turns: result.num_turns || 0,
+      });
       if (result.is_error) return reject(Object.assign(new Error(`claude failed: ${JSON.stringify(result.result).slice(0, 300)}`), { guard: seen }));
       resolve({ text: String(result.result).trim(), guard: seen });
     });

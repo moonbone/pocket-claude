@@ -256,7 +256,7 @@ async function observe(runId, days) {
   try {
     // The events come from what the calendar returned (the guard's log); the
     // run's answer picks among them and adds what it noticed.
-    const { text, guard } = await runClaude({ prompt: prompts.observerPrompt(days), ...OBSERVER_RUN, timeout: 300000 });
+    const { text, guard } = await runClaude({ kind: 'agent calendar', prompt: prompts.observerPrompt(days), ...OBSERVER_RUN, timeout: 300000 });
     const seen = prompts.calendarEvents(guard.responses);
     const digest = prompts.parseDigest(text, seen);
     const refused = guard.calls.filter((c) => !c.allowed).length;
@@ -288,7 +288,7 @@ function actionSummary(a) {
 
 async function research(run, task) {
   const started = Date.now();
-  const result = prompts.parseResearch(await runClaude({ prompt: prompts.researchPrompt(task), ...RESEARCH_RUN, timeout: 300000 }));
+  const result = prompts.parseResearch(await runClaude({ kind: 'agent research', prompt: prompts.researchPrompt(task), ...RESEARCH_RUN, timeout: 300000 }));
   log.info(`agent research run=${run.id}`, `task=${task.id}`, `chars=${result.length}`, `ms=${Date.now() - started}`);
   if (!result) return 0;
   addFeed({ kind: 'work', title: task.title, text: result, taskId: task.id });
@@ -304,6 +304,7 @@ async function research(run, task) {
 async function draftReply(run, proposal, instruction) {
   const started = Date.now();
   const { text, guard } = await runClaude({
+    kind: 'agent draft reply',
     prompt: prompts.draftReplyPrompt(proposal, instruction),
     ...draftReplyRun(proposal.threadId),
     timeout: 300000,
@@ -348,7 +349,7 @@ async function followLink(url) {
 async function payBill(run, proposal) {
   if (!proposal) return 'none';
   const started = Date.now();
-  const { text, guard } = await runClaude({ prompt: prompts.billPrompt(proposal), ...billRun(proposal.threadId), timeout: 300000 });
+  const { text, guard } = await runClaude({ kind: 'agent bill', prompt: prompts.billPrompt(proposal), ...billRun(proposal.threadId), timeout: 300000 });
   const bill = prompts.parseBill(text, prompts.threadMessages(guard.responses, proposal.threadId));
   log.info(`agent bill run=${run.id}`, `proposal=${proposal.id}`, bill ? `host=${bill.host} mismatch=${bill.mismatch}` : 'no payable bill', `ms=${Date.now() - started}`);
   if (!bill) return 'not a bill';
@@ -532,6 +533,7 @@ async function tidy(run) {
   const entries = memory.list().reverse();
   const talk = sortedFeed().filter((i) => ['owner', 'reply', 'brief', 'note'].includes(i.kind) && i.at > since).slice(-TIDY_FEED);
   const raw = await runClaude({
+    kind: 'agent tidy',
     prompt: prompts.tidyPrompt({
       memory: entries.map((m) => ({ id: m.id, saved: prompts.localDate(new Date(m.at)), text: m.text })),
       digest: st.digest || '',
@@ -587,7 +589,7 @@ async function summarizeTasks(run) {
     earlierSummary: t.summary?.text || undefined,
     messages: since.slice(-60).map((m) => ({ at: prompts.localStamp(new Date(m.at)), from: m.from === 'owner' ? 'owner' : 'assistant', text: clip(m.text, 900) })),
   }));
-  const raw = await runClaude({ prompt: prompts.taskSummaryPrompt(items), ...TIDY_RUN, timeout: 600000 });
+  const raw = await runClaude({ kind: 'task summaries', prompt: prompts.taskSummaryPrompt(items), ...TIDY_RUN, timeout: 600000 });
   const summaries = prompts.parseTaskSummaries(raw, new Set(due.map(({ t }) => t.id)));
   for (const { t, since } of due) {
     const text = summaries.get(t.id);
@@ -710,7 +712,7 @@ async function runCycle(run) {
     });
 
     const planStarted = Date.now();
-    const { text: raw, guard: planGuard } = await runClaude({ prompt, ...PLANNER_RUN, timeout: 600000 });
+    const { text: raw, guard: planGuard } = await runClaude({ kind: 'agent planner', prompt, ...PLANNER_RUN, timeout: 600000 });
     const refusedReads = planGuard.calls.filter((c) => !c.allowed);
     if (refusedReads.length || !planGuard.alive) log.error(`agent plan run=${run.id}`, planGuard.alive ? `${refusedReads.length} calls refused` : 'the guard did not run');
     // Events the planner read itself, from the calendar's answers, next to the observer's.

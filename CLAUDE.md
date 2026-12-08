@@ -35,8 +35,14 @@ Every Claude call is `runClaude()`: `claude -p` inside a bwrap sandbox (`sandbox
   credentials; the name is historical). Without it no connector tool exists.
 - `dateContext()` goes into every prompt: local date and time, and `PC_OWNER_CONTEXT`
   from `server/.env` (personal facts every run should know).
-- To see which connector tools exist, run `runClaude` with `calendar: true` and ask
-  it to list its `mcp__` tools.
+- Only the connectors a run has an allowed tool of are loaded (`writeConfigCopy`
+  turns the others off in the config copy): all of them together are ~120k tokens of
+  tool descriptions per run. `claude mcp list` shows the connectors; keep
+  `CONNECTORS` in claude.js in step with it.
+- The model and effort come from the app (Settings → Claude, `claude-settings.js`,
+  `data/claude-settings.json`); `PC_MODEL`/`PC_EFFORT` are only the defaults. Every
+  run logs its usage (`usage.js`, `data/usage/`, the app's Usage screen); give each
+  `runClaude` call a `kind`.
 
 Who gets which tools, and why. Untrusted text (web results, mail, files) and
 anything that sends or shares must never meet in one run:

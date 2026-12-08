@@ -77,7 +77,7 @@ function parseRead(raw) {
 
 async function readPhoto(id, image) {
   try {
-    const raw = await runClaude({ prompt: readPrompt(), tools: [], images: [image], timeout: 180000 });
+    const raw = await runClaude({ kind: 'keep photo', prompt: readPrompt(), tools: [], images: [image], timeout: 180000 });
     const { items, unsure, crossedOut } = parseRead(raw);
     if (!items.length) return lists.update(id, { status: 'error', error: "Couldn't find any items in the photo" });
     lists.update(id, { status: 'ready', items, unsure, crossedOut });

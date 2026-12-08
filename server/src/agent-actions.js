@@ -87,7 +87,7 @@ async function execute(id) {
     let seen = null;
     let answer = null;
     try {
-      const run = await runClaude({ prompt: prompts.executorPrompt(action.kind, args), ...executorRun(action.kind, args), timeout: 300000 });
+      const run = await runClaude({ kind: 'agent executor', prompt: prompts.executorPrompt(action.kind, args), ...executorRun(action.kind, args), timeout: 300000 });
       seen = run.guard;
       try {
         answer = prompts.parseExecution(run.text);

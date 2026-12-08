@@ -138,6 +138,7 @@ function parseScan(raw) {
 async function runScan(id, since) {
   try {
     const raw = await runClaude({
+      kind: 'inbox scan',
       prompt: scanPrompt(since),
       tools: [],
       allowedTools: SCAN_TOOLS,

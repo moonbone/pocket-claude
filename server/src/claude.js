@@ -5,6 +5,8 @@ const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
 const { EventEmitter } = require('events');
+const claudeSettings = require('./claude-settings');
+const usage = require('./usage');
 
 // 'failed' when a run couldn't sign in to Claude (the login on this machine
 // expired and couldn't be refreshed), 'ok' after any run that worked: the
@@ -152,7 +154,28 @@ function syncCredentials(original, copyPath) {
 // that timed out may still have made its call.
 // `secrets` ({ name: value }, with `guard`): values the hook fills in for
 // {{name}} placeholders in the arguments of a tool whose rule has `secrets`.
-function runClaude({ prompt, allowedTools = [], tools = null, images = [], mediaDir = null, calendar = false, guard = null, secrets = null, timeout = 120000 }) {
+// The owner's claude.ai connectors, by the names Claude Code gives them (`claude
+// mcp list`). Every run with `calendar` used to load all of them, and their tool
+// descriptions alone came to about 120,000 tokens a run (a dollar on Opus for
+// a one-line answer). The config copy now turns off every connector the run
+// has no allowed tool of. PC_CONNECTORS (comma separated) overrides the list.
+const CONNECTORS = (process.env.PC_CONNECTORS || 'claude.ai Gmail,claude.ai Google Calendar,claude.ai Google Drive,claude.ai Google Docs,claude.ai Google Sheets,claude.ai Dropbox,claude.ai Kids cash,claude.ai Claude Docs,claude.ai TomTom Maps')
+  .split(',').map((s) => s.trim()).filter(Boolean);
+const toolPrefix = (server) => `mcp__${server.replace(/[^A-Za-z0-9]/g, '_')}__`;
+
+function writeConfigCopy(target, allowedTools, mediaDir) {
+  const config = JSON.parse(fs.readFileSync(path.join(HOME, '.claude.json'), 'utf8'));
+  const off = CONNECTORS.filter((server) => !allowedTools.some((t) => t.startsWith(toolPrefix(server))));
+  // The run's working directory in the sandbox is its project (sandbox.js, --chdir).
+  config.projects = config.projects || {};
+  for (const dir of [mediaDir || '/tmp']) {
+    config.projects[dir] = { ...(config.projects[dir] || {}), disabledMcpServers: off };
+  }
+  fs.writeFileSync(target, JSON.stringify(config), { mode: 0o600 });
+}
+
+// `kind` names the part of the server that runs it, for the usage log (usage.js).
+function runClaude({ prompt, kind = 'other', allowedTools = [], tools = null, images = [], mediaDir = null, calendar = false, guard = null, secrets = null, timeout = 120000 }) {
   let tmpDir, configCopy, credsDir, credsOriginal, guardDir;
   if (guard) {
     guardDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pocket-claude-guard-'));
@@ -163,7 +186,7 @@ function runClaude({ prompt, allowedTools = [], tools = null, images = [], media
   if (calendar) {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pocket-claude-cfg-'));
     configCopy = path.join(tmpDir, 'claude.json');
-    fs.copyFileSync(path.join(HOME, '.claude.json'), configCopy);
+    writeConfigCopy(configCopy, allowedTools, mediaDir);
     fs.chmodSync(configCopy, 0o600);
 
     // A copy of the OAuth credentials in a writable ~/.claude, synced back
@@ -183,18 +206,23 @@ function runClaude({ prompt, allowedTools = [], tools = null, images = [], media
     '-p',
     // The prompt goes on stdin: as an argument, a long one (a task review with
     // long threads) hits the kernel's 128 KB limit on one argument (E2BIG).
-    ...(images.length ? ['--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose'] : ['--output-format', 'text']),
-    '--model',
-    process.env.PC_MODEL || 'opus',
-    '--effort',
-    process.env.PC_EFFORT || 'high',
+    // stream-json either way: its lines carry each turn's tokens, for the usage log.
+    ...(images.length ? ['--input-format', 'stream-json'] : []),
+    '--output-format', 'stream-json', '--verbose',
+    // Chosen in the app (claude-settings.js), PC_MODEL and PC_EFFORT the defaults.
+    '--model', claudeSettings.current().model,
+    '--effort', claudeSettings.current().effort,
   ];
   if (tools) args.push('--tools', tools.join(','));
   if (allowedTools.length) args.push('--allowedTools', ...allowedTools);
   if (guard) args.push('--settings', GUARD_SETTINGS);
 
   return new Promise((resolve, reject) => {
-    const child = execFile('bwrap', args, { timeout, maxBuffer: 10 * 1024 * 1024 }, (error, stdout, stderr) => {
+    const child = execFile('bwrap', args, { timeout, maxBuffer: 50 * 1024 * 1024 }, (error, stdout, stderr) => {
+      const lines = stdout.split('\n').map((line) => { try { return JSON.parse(line); } catch { return null; } }).filter(Boolean);
+      const result = lines.find((msg) => msg.type === 'result');
+      const spent = usage.fromStream(lines, kind, !error);
+      if (spent) usage.record(spent);
       if (tmpDir) {
         syncCredentials(credsOriginal, path.join(credsDir, '.credentials.json'));
         fs.rm(tmpDir, { recursive: true, force: true }, () => {});
@@ -211,13 +239,15 @@ function runClaude({ prompt, allowedTools = [], tools = null, images = [], media
         if (AUTH_FAILED.test(stdout) || AUTH_FAILED.test(stderr)) authEvents.emit('failed', stdout.trim().slice(0, 200));
         return reject(Object.assign(new Error(`claude failed: ${detail.join(' ')}`), seen && { guard: seen }));
       }
+      if (!result || result.is_error) {
+        const why = String(result?.result ?? stdout.slice(-500));
+        if (AUTH_FAILED.test(why)) authEvents.emit('failed', why.slice(0, 200));
+        return reject(Object.assign(new Error(`claude failed: ${JSON.stringify(why)}`), seen && { guard: seen }));
+      }
       authEvents.emit('ok');
-      if (guard) return resolve({ text: stdout.trim(), guard: seen });
-      if (!images.length) return resolve(stdout.trim());
-      const result = stdout.split('\n').map((line) => { try { return JSON.parse(line); } catch { return null; } })
-        .find((msg) => msg?.type === 'result');
-      if (!result || result.is_error) return reject(new Error(`claude failed: ${JSON.stringify(result?.result ?? stdout.slice(-500))}`));
-      resolve(String(result.result).trim());
+      const text = String(result.result).trim();
+      if (guard) return resolve({ text, guard: seen });
+      resolve(text);
     });
     if (images.length) {
       const content = [
