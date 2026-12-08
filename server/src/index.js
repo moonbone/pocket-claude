@@ -67,7 +67,7 @@ app.get('/pc/api/settings/claude', (req, res) => res.json(require('./claude-sett
 app.patch('/pc/api/settings/claude', express.json(), (req, res) => {
   const out = require('./claude-settings').update(req.body || {});
   if (out.error) return res.status(400).json(out);
-  log.info('claude settings', `model=${out.model}`, `effort=${out.effort}`);
+  log.info('claude settings', `effort=${out.effort}`, out.kinds.filter((k) => k.model).map((k) => `${k.kind}=${k.model}`).join(' ') || 'all recommended');
   res.json(out);
 });
 

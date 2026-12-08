@@ -84,7 +84,7 @@ function runBrowser({ prompt, hosts, secrets = {}, timeout = 900000 }) {
     '--settings', JSON.stringify(settings),
     '--disable-slash-commands',
     '--no-session-persistence',
-    '--model', require('./claude-settings').current().model,
+    '--model', require('./claude-settings').current('purchase browser').model,
   ];
   const done = () => fs.rm(work, { recursive: true, force: true }, () => {});
   return new Promise((resolve, reject) => {

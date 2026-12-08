@@ -209,9 +209,9 @@ function runClaude({ prompt, kind = 'other', allowedTools = [], tools = null, im
     // stream-json either way: its lines carry each turn's tokens, for the usage log.
     ...(images.length ? ['--input-format', 'stream-json'] : []),
     '--output-format', 'stream-json', '--verbose',
-    // Chosen in the app (claude-settings.js), PC_MODEL and PC_EFFORT the defaults.
-    '--model', claudeSettings.current().model,
-    '--effort', claudeSettings.current().effort,
+    // Per kind, chosen in the app or the recommended one (claude-settings.js).
+    '--model', claudeSettings.current(kind).model,
+    '--effort', claudeSettings.current(kind).effort,
   ];
   if (tools) args.push('--tools', tools.join(','));
   if (allowedTools.length) args.push('--allowedTools', ...allowedTools);
