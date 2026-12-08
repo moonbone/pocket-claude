@@ -1,5 +1,6 @@
 package dev.moonbone.pocketclaude.ui
 
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.statusBarsPadding
 import dev.moonbone.pocketclaude.TaskSummary
@@ -274,8 +275,21 @@ private fun TaskDetail(id: String, onBack: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var draft by rememberSaveable(id) { mutableStateOf("") }
     var editing by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     BackHandler(onBack = onBack)
+
+    fun delete() {
+        scope.launch {
+            try {
+                api.deleteTask(id)
+                TasksWidget.refresh(context)
+                onBack()
+            } catch (e: Exception) {
+                error = e.message ?: e.toString()
+            }
+        }
+    }
 
     fun change(block: suspend () -> TaskItem?) {
         scope.launch {
@@ -328,6 +342,7 @@ private fun TaskDetail(id: String, onBack: () -> Unit) {
                 modifier = Modifier.weight(1f),
             )
             IconButton(enabled = t != null, onClick = { editing = true }) { Icon(Icons.Default.Edit, "Edit") }
+            IconButton(enabled = t != null, onClick = { deleting = true }) { Icon(Icons.Default.Delete, "Delete task") }
         }
         LazyColumn(
             state = listState,
@@ -401,15 +416,24 @@ private fun TaskDetail(id: String, onBack: () -> Unit) {
             },
             onDelete = {
                 editing = false
-                scope.launch {
-                    try {
-                        api.deleteTask(id)
-                        onBack()
-                    } catch (e: Exception) {
-                        error = e.message ?: e.toString()
-                    }
-                }
+                delete()
             },
+        )
+    }
+
+    // Deleting can't be undone (the conversation goes with it), so it asks first.
+    if (deleting && t != null) {
+        AlertDialog(
+            onDismissRequest = { deleting = false },
+            title = { Text("Delete this task?") },
+            text = { Text(t.title + "\n\nIts conversation with Claude is deleted too.", style = contentDirection(MaterialTheme.typography.bodyMedium)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleting = false
+                    delete()
+                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { deleting = false }) { Text("Cancel") } },
         )
     }
 }
