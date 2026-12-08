@@ -54,6 +54,7 @@ import dev.moonbone.pocketclaude.ui.HistoryScreen
 import dev.moonbone.pocketclaude.ui.MeetingsScreen
 import dev.moonbone.pocketclaude.ui.PocketTheme
 import dev.moonbone.pocketclaude.ui.SettingsScreen
+import dev.moonbone.pocketclaude.ui.UsageScreen
 import dev.moonbone.pocketclaude.ui.TalkScreen
 import dev.moonbone.pocketclaude.ui.TasksScreen
 import dev.moonbone.pocketclaude.tasks.InboxScanWorker
@@ -215,6 +216,7 @@ private fun App(
                     Overlay.Talk -> TalkScreen(conversation)
                     Overlay.History -> HistoryScreen()
                     Overlay.Meetings -> MeetingsScreen(openMeeting, onOpened)
+                    Overlay.Usage -> UsageScreen()
                     else -> SettingsScreen()
                 }
             }

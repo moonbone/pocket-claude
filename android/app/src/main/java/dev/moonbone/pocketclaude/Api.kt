@@ -440,6 +440,18 @@ class Api(context: Context) {
     /** What the assistant bought or paid, newest first. */
     suspend fun purchases(): List<dev.moonbone.pocketclaude.agent.PurchaseRecord> = agentJson.decodeFromString(get("/agent/purchases"))
 
+    /** The model and effort every Claude run on the server uses, with what it offers. */
+    suspend fun claudeSettings(): ClaudeSettings = agentJson.decodeFromString(get("/settings/claude"))
+
+    /** Changes only what's given; a kind set to null goes back to its recommended model. A bad value is a 400 whose message is the exception's. */
+    suspend fun setClaudeSettings(effort: String? = null, kinds: Map<String, String?>? = null): ClaudeSettings {
+        val body = claudePatchJson.encodeToString(ClaudeSettingsPatch.serializer(), ClaudeSettingsPatch(effort, kinds))
+        return agentJson.decodeFromString(withContext(Dispatchers.IO) { call(request(url("/settings/claude")).patch(body.toRequestBody(JSON_TYPE)).build()) })
+    }
+
+    /** What the server's Claude runs cost over the last [days] days (1..30). */
+    suspend fun usage(days: Int): UsageReport = agentJson.decodeFromString(get("/usage?days=$days"))
+
     /** [edit]'s text only when the owner changed it; the server then sends that instead of its draft. */
     suspend fun approveAgentAction(id: String, edit: ApproveEdit): AgentAction {
         val body = agentJson.encodeToString(ApproveEdit.serializer(), edit)
@@ -506,6 +518,8 @@ class Api(context: Context) {
          * an edit leaves out the fields the owner didn't touch.
          */
         private val agentJson = Json { ignoreUnknownKeys = true; coerceInputValues = true; explicitNulls = false }
+        /** Unlike [agentJson] it writes nulls: inside `kinds` a null means "recommended". Absent top-level fields are left at their default. */
+        private val claudePatchJson = Json { explicitNulls = true; encodeDefaults = false }
         private val JSON_TYPE = "application/json".toMediaType()
         private val AUDIO_TYPE = "audio/mp4".toMediaType()
         private val WAV_TYPE = "audio/wav".toMediaType()

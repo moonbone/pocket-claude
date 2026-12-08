@@ -4,6 +4,7 @@ import android.content.Intent
 import android.provider.Settings
 import dev.moonbone.pocketclaude.DEFAULT_HOME_URL
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,6 +15,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -35,6 +41,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import dev.moonbone.pocketclaude.Api
+import dev.moonbone.pocketclaude.ClaudeSettings
 import dev.moonbone.pocketclaude.Prefs
 import dev.moonbone.pocketclaude.WearSync
 import dev.moonbone.pocketclaude.agent.Places
@@ -111,6 +118,8 @@ fun SettingsScreen() {
         Text("Places for reminders", style = MaterialTheme.typography.titleSmall)
         PlacesSection(places, onPlaces = { places = it })
 
+        ClaudeSection(api)
+
         Text("Server", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
         OutlinedTextField(
             value = url,
@@ -184,4 +193,88 @@ fun SettingsScreen() {
             context.startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }) { Text("Open assistant settings") }
     }
+}
+
+/** The effort and, per kind of Claude run on the server, the model; each change is saved at once. */
+@Composable
+private fun ClaudeSection(api: Api) {
+    val scope = rememberCoroutineScope()
+    var settings by remember { mutableStateOf<ClaudeSettings?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        try {
+            settings = api.claudeSettings()
+        } catch (e: Exception) {
+            error = e.message ?: e.toString()
+        }
+    }
+    fun save(effort: String? = null, kinds: Map<String, String?>? = null) {
+        saving = true
+        error = null
+        scope.launch {
+            try {
+                settings = api.setClaudeSettings(effort, kinds)
+            } catch (e: Exception) {
+                error = e.message ?: e.toString()
+            }
+            saving = false
+        }
+    }
+
+    Text("Claude models", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
+    Text(
+        "Every Claude run on the server uses these. Sonnet is much lighter on the usage limit than Opus.",
+        style = MaterialTheme.typography.bodySmall,
+    )
+    val current = settings
+    if (current != null) {
+        Text("Effort", style = MaterialTheme.typography.titleSmall)
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            current.efforts.forEachIndexed { i, e ->
+                SegmentedButton(
+                    selected = e == current.effort,
+                    onClick = { if (e != current.effort) save(effort = e) },
+                    enabled = !saving,
+                    shape = SegmentedButtonDefaults.itemShape(i, current.efforts.size),
+                ) { Text(e) }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(enabled = !saving, onClick = { save(kinds = current.kinds.associate { it.kind to null }) }) { Text("All recommended") }
+            OutlinedButton(enabled = !saving, onClick = { save(kinds = current.kinds.associate { it.kind to "sonnet" }) }) { Text("All Sonnet") }
+        }
+        current.kinds.forEach { k ->
+            var menu by remember { mutableStateOf(false) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(k.label.ifEmpty { k.kind })
+                    if (k.description.isNotEmpty()) {
+                        Text(k.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Box {
+                    OutlinedButton(enabled = !saving, onClick = { menu = true }) {
+                        Text(k.effective + if (k.effective == k.recommended) " ★" else "")
+                    }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Recommended (${k.recommended})" + if (k.model == null) " ✓" else "") },
+                            onClick = { menu = false; if (k.model != null) save(kinds = mapOf(k.kind to null)) },
+                        )
+                        current.models.forEach { m ->
+                            DropdownMenuItem(
+                                text = { Text(m + (if (m == k.recommended) " ★" else "") + if (m == k.model) " ✓" else "") },
+                                onClick = { menu = false; if (m != k.model) save(kinds = mapOf(k.kind to m)) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Text("★ = the recommended model for that kind of run", style = MaterialTheme.typography.bodySmall)
+    } else if (error == null) {
+        Text("Loading…", style = MaterialTheme.typography.bodySmall)
+    }
+    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 }

@@ -34,6 +34,7 @@ enum class Overlay(val title: String) {
     History("Voice history"),
     Meetings("Meetings"),
     Inbox("Inbox suggestions"),
+    Usage("Usage"),
     Settings("Settings"),
 }
 
