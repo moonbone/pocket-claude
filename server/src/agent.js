@@ -350,18 +350,39 @@ async function payBill(run, proposal) {
   if (!proposal) return 'none';
   const started = Date.now();
   const { text, guard } = await runClaude({ kind: 'agent bill', prompt: prompts.billPrompt(proposal), ...billRun(proposal.threadId), timeout: 300000 });
-  const bill = prompts.parseBill(text, prompts.threadMessages(guard.responses, proposal.threadId));
-  log.info(`agent bill run=${run.id}`, `proposal=${proposal.id}`, bill ? `host=${bill.host} mismatch=${bill.mismatch}` : 'no payable bill', `ms=${Date.now() - started}`);
-  if (!bill) return 'not a bill';
+  const messages = prompts.threadMessages(guard.responses, proposal.threadId);
+  // A payment link in the email, or else a payee paid on its own site by numbers.
+  const bill = prompts.parseBill(text, messages) || prompts.parseBillByNumbers(text, messages);
+  log.info(`agent bill run=${run.id}`, `proposal=${proposal.id}`, bill ? `host=${bill.host} mode=${bill.mode || 'link'} mismatch=${bill.mismatch}` : 'no payable bill', `ms=${Date.now() - started}`);
+  if (!bill) {
+    // A bill the server can't pay for (no link, a payee it doesn't know): say so, once.
+    let said = null;
+    try {
+      said = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1));
+    } catch {
+      said = null;
+    }
+    if (said?.ok === true) {
+      addFeed({
+        kind: 'note',
+        title: 'חשבון לתשלום',
+        text: `${prompts.line(said.payee, 80) || 'התקבל חשבון'}: במייל אין קישור לתשלום, אז לא הכנתי תשלום. ${prompts.line(said.why, 300)}`.trim(),
+        taskId: null,
+        notify: true,
+      });
+      return 'no link';
+    }
+    return 'not a bill';
+  }
   // The page the owner sees on the card, and is asked to check, is where the link ends up.
-  const { url, hosts } = await followLink(bill.url);
+  const { url, hosts } = bill.mode === 'numbers' ? { url: bill.url, hosts: [bill.host] } : await followLink(bill.url);
   const host = hosts[hosts.length - 1];
   const fromHost = bill.from.split('@')[1] || '';
   log.info(`agent bill run=${run.id}`, `link=${hosts.join(' > ')}`);
   const { error } = require('./purchases').start({
     host,
     url,
-    request: [`Pay ${bill.payee || 'this bill'}`, bill.invoice && `invoice ${bill.invoice}`, bill.amount && `amount ${bill.amount} ${bill.currency}`].filter(Boolean).join(', '),
+    request: [`Pay ${bill.payee || 'this bill'}`, bill.contract && `contract ${bill.contract}`, bill.invoice && `invoice ${bill.invoice}`, bill.amount && `amount ${bill.amount} ${bill.currency}`].filter(Boolean).join(', '),
     by: 'agent',
     bill: { threadId: proposal.threadId, ...bill, url, host, via: hosts.slice(0, -1), mismatch: !fromHost || prompts.baseDomain(fromHost) !== prompts.baseDomain(host) },
   });

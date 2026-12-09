@@ -843,8 +843,11 @@ function billPrompt(proposal) {
     '',
     'Reply with ONLY a JSON object, no code fence, in this shape:',
     '{"ok": true, "messageId": "...", "payUrl": "https://...", "payee": "...", "amount": "...", "currency": "ILS",',
-    ' "invoice": "...", "due": "YYYY-MM-DD", "why": "..."}',
-    '- ok: false if it is not a bill to pay, or the email has no link to pay it online.',
+    ' "invoice": "...", "contract": "...", "due": "YYYY-MM-DD", "why": "..."}',
+    '- ok: true for a bill to pay, with payUrl empty when the email has no link that pays it (some',
+    '  payees are paid on their own site with the contract and invoice numbers). false only when the',
+    '  email is not a bill to pay.',
+    '- contract: the contract or account number (for a utility: "חשבון חוזה"), as written; empty if none.',
     '- payUrl: the link to pay, copied exactly as it appears in the email, character for character.',
     '  Not a link to view the invoice only, to unsubscribe, or to anything else.',
     '- payee: who is paid. amount and currency: as written in the email; empty if the amount is',
@@ -873,6 +876,7 @@ function parseBill(raw, messages) {
   if (parsed.ok !== true) return null;
   const message = typeof parsed.messageId === 'string' ? messages.get(parsed.messageId) : null;
   if (!message || array(message.labelIds).some((l) => l === 'SENT' || l === 'DRAFT')) return null;
+  if (!parsed.payUrl) return null;
   const url = typeof parsed.payUrl === 'string' ? parsed.payUrl.trim() : '';
   let host;
   try {
@@ -894,6 +898,43 @@ function parseBill(raw, messages) {
     payee: line(parsed.payee, 120), amount: line(String(parsed.amount ?? ''), 40), currency: line(parsed.currency, 10),
     invoice: line(String(parsed.invoice ?? ''), 60), due, why: line(parsed.why, 500),
     mismatch: !fromHost || baseDomain(fromHost) !== baseDomain(host),
+  };
+}
+
+// Payees paid on their own site with numbers from the bill, no link needed: the
+// sender's domain, the site's address (the browser is held to its host), and how
+// to get to the page that takes the numbers.
+const PAYEES = [
+  {
+    name: 'חברת החשמל', senderDomain: 'iec.co.il', host: 'iec.co.il', startUrl: 'https://www.iec.co.il/',
+    how: 'On the site find "תשלום חשבון" (pay a bill) that works WITHOUT signing in: it asks for the contract number (חשבון חוזה) and the invoice number (מספר חשבונית).',
+  },
+];
+
+// A bill whose email has no payment link, from a payee in PAYEES: its contract and
+// invoice numbers, each of which must be in the email's own text. → the bill (as
+// parseBill, with `numbers` and the payee's start page) or null.
+function parseBillByNumbers(raw, messages) {
+  const parsed = parseJson(raw);
+  if (parsed.ok !== true || parsed.payUrl) return null;
+  const message = typeof parsed.messageId === 'string' ? messages.get(parsed.messageId) : null;
+  if (!message || array(message.labelIds).some((l) => l === 'SENT' || l === 'DRAFT')) return null;
+  const sender = typeof message.sender === 'string' ? message.sender : '';
+  const from = email(sender) || email((/<([^<>]+)>\s*$/.exec(sender) || [])[1]) || '';
+  const payee = PAYEES.find((x) => baseDomain(from.split('@')[1] || '') === x.senderDomain);
+  if (!payee) return null;
+  const digits = (v) => String(v ?? '').replace(/[^0-9-]/g, '');
+  const contract = digits(parsed.contract);
+  const invoice = digits(parsed.invoice);
+  const text = [message.plaintextBody, message.htmlBody, message.subject].filter((b) => typeof b === 'string').join('\n');
+  if (!/^\d{6,12}$/.test(contract) || !/^\d{4}-?\d{4,12}$/.test(invoice)) return null;
+  if (!text.includes(contract) || !text.includes(invoice)) return null;
+  const due = typeof parsed.due === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.due) ? parsed.due : '';
+  return {
+    messageId: message.id, from, subject: line(message.subject, 300), url: payee.startUrl, host: payee.host,
+    payee: payee.name, amount: line(String(parsed.amount ?? ''), 40), currency: line(parsed.currency, 10) || 'ILS',
+    invoice, contract, due, why: line(parsed.why, 500), mismatch: false,
+    mode: 'numbers', how: payee.how,
   };
 }
 
@@ -990,7 +1031,7 @@ module.exports = {
   plannerPrompt, parsePlan,
   researchPrompt, parseResearch,
   draftReplyPrompt, parseDraft, threadMessages,
-  billPrompt, parseBill, baseDomain, kidsAccounts,
+  billPrompt, parseBill, parseBillByNumbers, baseDomain, kidsAccounts,
   tidyPrompt, parseTidy, taskSummaryPrompt, parseTaskSummaries,
   executorPrompt, parseExecution, toolArguments,
   subjectText, bodyText, line, text, addressesIn, GMAIL_ID,

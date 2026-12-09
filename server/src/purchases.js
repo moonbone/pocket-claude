@@ -126,6 +126,19 @@ const SHARED = [
   'sign-in form. If a field shows the placeholder text itself after typing, say so and stop.',
 ].join('\n');
 
+// A payee paid on its own site with the bill's numbers (agent-prompts.js, PAYEES).
+function numbersSteps(b) {
+  return [
+    `1. Open ${b.url}. ${b.how}`,
+    `2. Enter the contract number ${b.contract} and the invoice number ${b.invoice} exactly as given (as`,
+    '   digits, without spaces; use the format the field asks for) and look the bill up. The page then',
+    '   shows what is owed. If it shows no bill for these numbers, or a different payee, stop with status',
+    '   "failed" and say what it showed. If it asks for a name, email or phone, fill them with the',
+    '   placeholders; do not sign up or sign in to anything.',
+    '   The amount to pay is the one the PAGE shows; the email may not have it.',
+  ];
+}
+
 function prepareBillPrompt(p, secrets) {
   const b = p.bill;
   return [
@@ -137,10 +150,11 @@ function prepareBillPrompt(p, secrets) {
     'There are no payment details in this run: you can not and must not pay. Stop on the page',
     'where the next step is entering card details or confirming the payment.',
     '',
+    ...(b.mode === 'numbers' ? numbersSteps(b) : [
     `1. Open ${b.url}`,
     '2. If the page asks who pays (name, email, phone), fill them with the placeholders. The amount',
     '   is usually on the page itself (the bill below may not have it). If the page asks you to type an',
-    '   amount and none is given anywhere, stop with status "failed" and say so. Do not sign up for anything.',
+    '   amount and none is given anywhere, stop with status "failed" and say so. Do not sign up for anything.']),
     '3. On the last page before payment, take screenshots that together show the payee, what is',
     '   paid (invoice, period), and the amount to be charged. Take them last.',
     '',
@@ -150,7 +164,7 @@ function prepareBillPrompt(p, secrets) {
     ' "checkoutUrl": "https://... the page to continue from", "message": "one or two sentences for the owner, in Hebrew"}',
     '',
     '--- THE BILL, AS READ FROM THE EMAIL (JSON) ---',
-    JSON.stringify({ from: b.from, subject: b.subject, payee: b.payee, invoice: b.invoice, amount: b.amount, currency: b.currency, due: b.due }),
+    JSON.stringify({ from: b.from, subject: b.subject, payee: b.payee, contract: b.contract, invoice: b.invoice, amount: b.amount, currency: b.currency, due: b.due }),
     '--- END ---',
   ].join('\n');
 }
@@ -202,8 +216,13 @@ function orderPrompt(p, secrets) {
     '',
     `Placeholders you can use now: ${placeholders(secrets)}.`,
     '',
-    `1. Open ${s.checkoutUrl || p.bill?.url || `https://${p.host}`} (the ${p.bill ? 'payment page of the bill' : 'cart and checkout of this shop'}). Sign in`,
-    '   with the login placeholders if asked.',
+    ...(p.bill?.mode === 'numbers' ? [
+      `1. Open ${p.bill.url} and look the bill up again the way it was prepared: ${p.bill.how}`,
+      `   Contract number ${p.bill.contract}, invoice number ${p.bill.invoice}, exactly as given.`,
+    ] : [
+      `1. Open ${s.checkoutUrl || p.bill?.url || `https://${p.host}`} (the ${p.bill ? 'payment page of the bill' : 'cart and checkout of this shop'}). Sign in`,
+      '   with the login placeholders if asked.',
+    ]),
     '2. Check the cart against what the owner approved, below: the same items and quantities,',
     `   and a total of exactly ${s.total} ${s.currency}. If anything differs (an item, a`,
     '   quantity, the total, the address), do NOT pay: stop with status "changed" and say what',
@@ -359,7 +378,12 @@ async function prepare(id) {
   } else if (p.status === 'needs_code') {
     agent.createAction({ kind: 'purchase_code', title, why: p.summary?.message || `${p.host} שלח קוד אימות. מה הקוד?`, taskId: p.taskId, payload: { purchaseId: id, host: p.host } });
   } else {
-    agent.addFeed({ kind: 'result', title, text: p.error, taskId: p.taskId, notify: true });
+    // A bill the page wouldn't let the browser through (a CAPTCHA, say): the owner finishes it
+    // by hand, so the message carries what they need: the page and the numbers to enter.
+    const byHand = p.bill?.mode === 'numbers'
+      ? `\n\nלהמשך ידני: ${p.summary?.checkoutUrl || p.bill.url}\nחשבון חוזה: ${p.bill.contract}\nמספר חשבונית: ${p.bill.invoice}`
+      : '';
+    agent.addFeed({ kind: 'result', title, text: `${p.error}${byHand}`, taskId: p.taskId, notify: true });
   }
 }
 
