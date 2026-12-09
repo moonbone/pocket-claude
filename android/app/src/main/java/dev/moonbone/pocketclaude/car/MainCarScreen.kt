@@ -68,7 +68,7 @@ class MainCarScreen(carContext: CarContext, private val session: PocketCarSessio
         val mic = Action.Builder().setIcon(micIcon()).setOnClickListener { record() }.build()
         builder.setActionStrip(ActionStrip.Builder().addAction(mic).build())
 
-        // The host shows only so many rows; what is cut is the reminders and tasks, never the
+        // The host allows only so many rows; what is cut is the reminders and tasks, never the
         // record row or the quick action.
         val limit = carContext.getCarService(ConstraintManager::class.java)
             .getContentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_LIST)
@@ -77,12 +77,13 @@ class MainCarScreen(carContext: CarContext, private val session: PocketCarSessio
         val coffeeRow = Row.Builder().setTitle("הדלקת מכונת הקפה")
             .setOnClickListener { screenManager.push(CommandCarScreen(carContext, session, "תדליק את מכונת הקפה")) }.build()
 
-        val rows = mutableListOf<Row>(recordRow)
+        // The screen shows about three rows without scrolling, which the driver won't do: the two
+        // things to do come first, then what's waiting, then the reminders and tasks to read.
+        val rows = mutableListOf<Row>(recordRow, coffeeRow)
         error?.let { rows += Row.Builder().setTitle(it).build() }
         loaded?.let { rows += waiting(it) }
         val info = loaded?.let { infoRows(it) }.orEmpty()
-        rows += info.take((limit - rows.size - 1).coerceAtLeast(0))
-        rows += coffeeRow
+        rows += info.take((limit - rows.size).coerceAtLeast(0))
         return builder.setSingleList(ItemList.Builder().apply { rows.take(limit).forEach { addItem(it) } }.build()).build()
     }
 
