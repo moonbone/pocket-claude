@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { runBrowser } = require('./browser');
+const humanCheck = require('./human-check');
 const { Store, DATA_DIR } = require('./jobs');
 const agent = require('./agent');
 const prompts = require('./agent-prompts');
@@ -124,6 +125,11 @@ const SHARED = [
   'braces) into the field it belongs to, and it is filled in as you type. You never see the',
   'value, and must never type a placeholder anywhere but its own field on the checkout or',
   'sign-in form. If a field shows the placeholder text itself after typing, say so and stop.',
+  '',
+  'If a page asks you to prove you are not a robot (reCAPTCHA, "I\'m not a robot", pick the images,',
+  'a puzzle), never try to pass it or get around it, and do not reload or navigate away from it:',
+  'a person does that. Stop with status "needs_human", leave your tab open on that page, and say what',
+  'the page shows. Take your screenshots before you stop.',
 ].join('\n');
 
 // A payee paid on its own site with the bill's numbers (agent-prompts.js, PAYEES).
@@ -159,7 +165,7 @@ function prepareBillPrompt(p, secrets) {
     '   paid (invoice, period), and the amount to be charged. Take them last.',
     '',
     'Reply with ONLY a JSON object, no code fence:',
-    '{"status": "ready|failed", "items": [{"name": "what is paid", "quantity": 1, "price": "..."}],',
+    '{"status": "ready|needs_human|failed", "items": [{"name": "what is paid", "quantity": 1, "price": "..."}],',
     ' "shipping": {"address": "", "method": "", "cost": ""}, "total": "the amount to be charged", "currency": "ILS",',
     ' "checkoutUrl": "https://... the page to continue from", "message": "one or two sentences for the owner, in Hebrew"}',
     '',
@@ -197,7 +203,7 @@ function preparePrompt(p, secrets) {
     '   total. Scroll as needed; take them last, at the end of the run.',
     '',
     'Reply with ONLY a JSON object, no code fence:',
-    '{"status": "ready|needs_login|needs_code|failed", "items": [{"name": "...", "quantity": 1, "price": "..."}],',
+    '{"status": "ready|needs_login|needs_code|needs_human|failed", "items": [{"name": "...", "quantity": 1, "price": "..."}],',
     ' "shipping": {"address": "...", "method": "...", "cost": "..."}, "total": "...", "currency": "ILS",',
     ' "checkoutUrl": "https://... the page to continue from", "message": "one or two sentences for the owner, in Hebrew"}',
     '',
@@ -252,7 +258,7 @@ const noPaths = (s) => String(s || '').replace(/\s*\([^()]*\/tmp\/[^()]*\)/g, ''
 
 function parsePrepared(raw) {
   const parsed = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1));
-  const status = ['ready', 'needs_login', 'needs_code', 'failed'].includes(parsed.status) ? parsed.status : 'failed';
+  const status = ['ready', 'needs_login', 'needs_code', 'needs_human', 'failed'].includes(parsed.status) ? parsed.status : 'failed';
   const items = (Array.isArray(parsed.items) ? parsed.items : []).slice(0, 30)
     .map((i) => ({ name: line(i?.name, 200), quantity: Number.isInteger(i?.quantity) ? i.quantity : 1, price: line(String(i?.price ?? ''), 40) }))
     .filter((i) => i.name);
@@ -328,6 +334,14 @@ function start({ host, request, by, taskId = null, url = null, bill = null }) {
   return { purchase: publicPurchase(p) };
 }
 
+// After the owner passed a human check: the same tab, from where the page is now.
+const resumeNote = (tabId) => [
+  `THIS CONTINUES AN EARLIER RUN. Your tab is already open: tabId ${tabId}. Do not open a new tab. The owner has just`,
+  'passed the "not a robot" check on this page themselves. Take a screenshot to see where the page is, then',
+  'carry on from there with the steps below (do not start over unless the page went back to the start).',
+  '',
+].join('\n');
+
 async function prepare(id) {
   let p = purchases.get(id);
   busy = true;
@@ -335,13 +349,20 @@ async function prepare(id) {
   let fields;
   let seen = null;
   try {
-    const run = await runBrowser({ prompt: preparePrompt(p, secrets), hosts: [p.host], secrets, timeout: 900000 });
+    const prompt = (p.resumeTab ? resumeNote(p.resumeTab) : '') + preparePrompt(p, secrets);
+    const run = await runBrowser({ prompt, hosts: [p.host], secrets, timeout: 900000 });
     seen = run.guard;
     const r = parsePrepared(run.text);
     const refused = seen.calls.filter((c) => !c.allowed);
     if (refused.length) log.error(`purchase id=${id} prepare: ${refused.length} calls refused:`, refused.map((c) => c.reason).join('; '));
     const shots = keepShots(p, seen, 'cart');
-    fields = { status: r.status, summary: r, shots, error: r.status === 'failed' ? r.message || 'ההכנה נכשלה.' : null };
+    fields = { status: r.status, summary: r, shots, error: r.status === 'failed' ? r.message || 'ההכנה נכשלה.' : null, resumeTab: null };
+    if (r.status === 'needs_human') {
+      const tabId = humanCheck.tabOf(seen) || p.resumeTab || null;
+      fields = tabId
+        ? { ...fields, human: { tabId, since: Date.now(), actions: 0 } }
+        : { ...fields, status: 'failed', error: 'האתר ביקש בדיקת "לא רובוט", אבל לא נשארה לשונית פתוחה שאפשר לעזור בה.' };
+    }
     if (r.status === 'ready' && !shots.length) fields = { status: 'failed', summary: r, shots, error: 'לא צולם מסך של העגלה, אז אין מה להראות לאישור.' };
   } catch (err) {
     log.error(`purchase id=${id} prepare failed`, err);
@@ -375,6 +396,14 @@ async function prepare(id) {
     });
   } else if (p.status === 'needs_login') {
     agent.createAction({ kind: 'purchase_login', title, why: `כדי לקנות ב-${p.host} צריך להתחבר לחשבון שלך שם.`, taskId: p.taskId, payload: { purchaseId: id, host: p.host } });
+  } else if (p.status === 'needs_human') {
+    agent.createAction({
+      kind: 'purchase_human',
+      title,
+      why: `${p.host} מבקש לוודא שאתה לא רובוט. פתח את הדף בטלפון ופתור את הבדיקה בעצמך, ואז לחץ "המשך".${p.summary?.message ? `\n\n${p.summary.message}` : ''}`,
+      taskId: p.taskId,
+      payload: { purchaseId: id, host: p.host },
+    });
   } else if (p.status === 'needs_code') {
     agent.createAction({ kind: 'purchase_code', title, why: p.summary?.message || `${p.host} שלח קוד אימות. מה הקוד?`, taskId: p.taskId, payload: { purchaseId: id, host: p.host } });
   } else {
@@ -467,7 +496,49 @@ function approve(action, body) {
 
 function dismiss(action) {
   const p = purchases.get(action.payload?.purchaseId);
-  if (p && ['ready', 'needs_login', 'needs_code', 'failed'].includes(p.status)) purchases.update(p.id, { status: 'dismissed' });
+  if (p && ['ready', 'needs_login', 'needs_code', 'needs_human', 'failed'].includes(p.status)) {
+    purchases.update(p.id, { status: 'dismissed' });
+    if (p.human) humanCheck.closeTab(p);
+  }
+}
+
+// --- A person passing a human check (human-check.js) ---
+
+const waitingForHuman = (id) => {
+  const p = purchases.get(id);
+  if (busy) return { error: 'another purchase run is using the browser', code: 409 };
+  return humanCheck.problem(p) || { p };
+};
+
+// → { image, width, height } or { error, code }
+async function humanScreen(id) {
+  const w = waitingForHuman(id);
+  if (w.error) return w;
+  return humanCheck.screen(w.p);
+}
+
+async function humanAct(id, act) {
+  const w = waitingForHuman(id);
+  if (w.error) return w;
+  const out = await humanCheck.act(w.p, act);
+  if (out.ok) purchases.update(id, { human: { ...w.p.human, actions: (w.p.human.actions || 0) + out.actions } });
+  return out;
+}
+
+// The owner says it is solved: the run continues in the same tab.
+function humanContinue(id) {
+  const w = waitingForHuman(id);
+  if (w.error) return w;
+  const p = w.p;
+  purchases.update(id, { status: 'preparing', resumeTab: p.human.tabId });
+  for (const a of agent.actions.list()) {
+    if (a.kind === 'purchase_human' && a.state === 'pending' && a.payload?.purchaseId === id) {
+      agent.actions.update(a.id, { state: 'done', result: 'ממשיך אחרי הבדיקה.', error: null });
+    }
+  }
+  log.info(`purchase human check passed id=${id}`);
+  prepare(id);
+  return { ok: true };
 }
 
 // The payment history (GET /agent/purchases): what was paid or tried, newest first.
@@ -476,4 +547,4 @@ function history() {
     .map(publicPurchase);
 }
 
-module.exports = { start, approve, dismiss, shotPath, history, knownHosts, cardReady, hasThread, publicPurchase, purchases, HOST };
+module.exports = { start, approve, dismiss, humanScreen, humanAct, humanContinue, shotPath, history, knownHosts, cardReady, hasThread, publicPurchase, purchases, HOST };

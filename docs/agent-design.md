@@ -154,6 +154,19 @@ with `{ "username", "password" }`, kept in `data/shop-logins.json`, mode 600),
 one that sent a code a `purchase_code` card (approve with `{ "code" }`); either
 starts preparing again.
 
+**A "not a robot" check is for a person.** When a page shows one (reCAPTCHA and the
+like), the browser run never tries to pass it: it stops with `needs_human`, leaves
+its tab open and a card of kind `purchase_human` (payload `{ purchaseId, host }`)
+asks the owner. In the app they see that tab's screenshot and tap on it; the server
+sends the taps straight to that tab (`human-check.js` over `chrome-bridge.js`: the
+Claude in Chrome extension's MCP server, no model involved) and, when they press
+Continue, a run carries on in the same tab. Only that tab, only while it is on the
+purchase's site, for 30 minutes and 120 actions, with taps, scrolling, a short text and
+Enter/Tab/Backspace; nothing is stored. Routes: `GET /agent/purchases/:id/human/screen`
+(JPEG, `X-Shot-Width`/`X-Shot-Height`), `POST .../human/act` (`{ clicks: [{x, y}] in 0..1,
+scroll, text, key }`), `POST .../human/continue`. A check during the ordering run is not
+supported yet: that run fails and nothing is paid.
+
 **Secrets never reach a model.** The runs type placeholders
 (`{{card.number}}`, `{{ship.street}}`, `{{login.password}}`) and the guard hook
 fills in the value as the call is made, and puts the placeholder back in its

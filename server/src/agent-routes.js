@@ -81,6 +81,26 @@ router.get('/purchases/:id/shots/:name', (req, res) => {
   res.sendFile(file, { cacheControl: false });
 });
 
+// A person passing a "not a robot" check from the phone (purchases.js, human-check.js).
+router.get('/purchases/:id/human/screen', async (req, res) => {
+  const out = await require('./purchases').humanScreen(req.params.id);
+  if (out.error) return res.status(out.code || 500).json({ error: out.error });
+  res.set({ 'Cache-Control': 'private, no-store', 'Content-Type': out.image.mimeType, 'X-Shot-Width': String(out.width), 'X-Shot-Height': String(out.height) });
+  res.send(out.image.buffer);
+});
+
+router.post('/purchases/:id/human/act', async (req, res) => {
+  const out = await require('./purchases').humanAct(req.params.id, req.body || {});
+  if (out.error) return res.status(out.code || 500).json({ error: out.error });
+  res.json({ ok: true });
+});
+
+router.post('/purchases/:id/human/continue', (req, res) => {
+  const out = require('./purchases').humanContinue(req.params.id);
+  if (out.error) return res.status(out.code || 500).json({ error: out.error });
+  res.status(202).json({ ok: true });
+});
+
 // The phone notified a reminder by place; this records it.
 router.post('/reminders/:id/fired', (req, res) => {
   const { reminder, error, code } = agent.placeReminderFired(req.params.id);
