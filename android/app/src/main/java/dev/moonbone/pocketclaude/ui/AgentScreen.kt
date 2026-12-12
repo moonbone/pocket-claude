@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.Mail
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material.icons.filled.TaskAlt
@@ -441,6 +442,7 @@ fun AgentScreen(onOpenTask: (String) -> Unit) {
                         onDismiss = { dismiss(a) },
                         onClose = { AgentUi.tracked.remove(a.id) },
                         onOpenTask = onOpenTask,
+                        onHumanDone = { poke.trySend(Unit) },
                     )
                 }
             }
@@ -569,6 +571,7 @@ private fun ActionCard(
     onDismiss: () -> Unit,
     onClose: () -> Unit,
     onOpenTask: (String) -> Unit,
+    onHumanDone: () -> Unit,
 ) {
     val a = action
     val editable = a.approvable && !busy
@@ -578,6 +581,7 @@ private fun ActionCard(
     val isPurchase = a.kind == "purchase"
     val host = a.field("host")
     var confirming by remember(a.id) { mutableStateOf(false) }
+    var humanOpen by remember(a.id) { mutableStateOf(false) }
     // A shop's sign-in or code: only in this card's memory, and cleared once sent.
     var username by remember(a.id) { mutableStateOf("") }
     var password by remember(a.id) { mutableStateOf("") }
@@ -592,6 +596,7 @@ private fun ActionCard(
         "purchase" -> Triple(Icons.Default.ShoppingCart, if (a.payload["bill"] != null) "Pay a bill" else "Buy online", "Approve & pay")
         "purchase_login" -> Triple(Icons.AutoMirrored.Filled.Login, "Sign in to a shop", "Save & continue")
         "purchase_code" -> Triple(Icons.Default.Password, "Verification code", "Send code")
+        "purchase_human" -> Triple(Icons.Default.Shield, "Verify you're human", "Open the page")
         else -> Triple(Icons.Default.HourglassTop, a.kind.ifBlank { "Action" }, "Approve")
     }
     val approveLabel = when {
@@ -721,6 +726,8 @@ private fun ActionCard(
                 } else {
                     Text("$host sent a verification code", style = MaterialTheme.typography.titleSmall)
                 }
+                // Nothing to read out: the page itself is the question, and it opens from the button.
+                "purchase_human" -> Text(host, style = MaterialTheme.typography.headlineSmall)
                 // A kind this app doesn't know yet: show the whole payload rather than hide it.
                 else -> a.payload.forEach { (key, value) -> Field(key, value.text()) }
             }
@@ -776,7 +783,14 @@ private fun ActionCard(
                         "purchase_code" -> code.isNotBlank()
                         else -> true
                     }
-                    Button(enabled = !busy && ready, onClick = {
+                    if (a.kind == "purchase_human") {
+                        // Not an approval: it opens the page, and the server moves on at "Solved".
+                        Button(enabled = !busy, onClick = { humanOpen = true }) {
+                            Icon(Icons.Default.Shield, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(approveLabel)
+                        }
+                    } else Button(enabled = !busy && ready, onClick = {
                         when {
                             a.kind == "purchase_login" -> {
                                 val answer = ApproveEdit(username = username.trim(), password = password)
@@ -806,6 +820,13 @@ private fun ActionCard(
             }
             a.taskId?.let { id -> TextButton(onClick = { onOpenTask(id) }) { Text("Open the task") } }
         }
+    }
+    if (humanOpen) {
+        val purchaseId = a.field("purchaseId")
+        HumanCheckScreen(purchaseId, host, onClose = { humanOpen = false }, onContinued = {
+            humanOpen = false
+            onHumanDone()
+        })
     }
 }
 

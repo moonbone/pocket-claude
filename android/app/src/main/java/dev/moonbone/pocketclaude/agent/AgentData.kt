@@ -58,7 +58,7 @@ data class FeedItem(
 data class AgentAction(
     val id: String = "",
     val at: String? = null,
-    /** email, email_reply, event, event_update, purchase, purchase_login or purchase_code. */
+    /** email, email_reply, event, event_update, purchase, purchase_login, purchase_code or purchase_human. */
     val kind: String = "",
     val title: String? = null,
     val why: String? = null,

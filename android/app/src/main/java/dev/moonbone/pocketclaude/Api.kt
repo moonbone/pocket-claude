@@ -470,6 +470,41 @@ class Api(context: Context) {
         call(request(target).build()) { it.bytes() }
     }
 
+    /**
+     * What the laptop's browser tab shows while a purchase waits for the owner to pass a "not a
+     * robot" check: JPEG bytes and the shot's size in pixels. The size is read from the JPEG's own
+     * header, which is what the server's X-Shot-* headers say too. Never saved anywhere.
+     */
+    suspend fun humanScreen(purchaseId: String): Pair<ByteArray, Pair<Int, Int>> = withContext(Dispatchers.IO) {
+        val target = url("/agent/purchases").newBuilder().addPathSegment(purchaseId).addPathSegment("human").addPathSegment("screen").build()
+        val bytes = call(request(target).build()) { it.bytes() }
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw ApiException(500, "The server sent no picture")
+        bytes to (bounds.outWidth to bounds.outHeight)
+    }
+
+    /** Taps (normalized 0..1 over the shot), then a scroll, then text, then a key, in that order; null parts are left out. */
+    suspend fun humanAct(purchaseId: String, clicks: List<Pair<Float, Float>> = emptyList(), scroll: String? = null, text: String? = null, key: String? = null) {
+        val body = kotlinx.serialization.json.buildJsonObject {
+            put("clicks", kotlinx.serialization.json.JsonArray(clicks.map { (x, y) ->
+                kotlinx.serialization.json.buildJsonObject {
+                    put("x", kotlinx.serialization.json.JsonPrimitive(x))
+                    put("y", kotlinx.serialization.json.JsonPrimitive(y))
+                }
+            }))
+            scroll?.let { put("scroll", kotlinx.serialization.json.JsonPrimitive(it)) }
+            text?.let { put("text", kotlinx.serialization.json.JsonPrimitive(it)) }
+            key?.let { put("key", kotlinx.serialization.json.JsonPrimitive(it)) }
+        }.toString()
+        post("/agent/purchases/$purchaseId/human/act", body)
+    }
+
+    /** The owner solved the check: the assistant carries on with the page. */
+    suspend fun humanContinue(purchaseId: String) {
+        post("/agent/purchases/$purchaseId/human/continue", "{}")
+    }
+
     suspend fun deleteAgentReminder(id: String) {
         withContext(Dispatchers.IO) { call(request(url("/agent/reminders/$id")).delete().build()) }
     }

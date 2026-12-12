@@ -238,7 +238,7 @@ internal fun PurchaseCodeField(host: String, code: String, enabled: Boolean, onC
  * Decoded screenshots, by "purchaseId/name". Screenshots are big, so the cache is bounded by
  * bytes; a shot that drops out is fetched again when it's shown again.
  */
-private object Shots {
+internal object Shots {
     val cache = object : LruCache<String, ImageBitmap>(48 * 1024 * 1024) {
         override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
     }
