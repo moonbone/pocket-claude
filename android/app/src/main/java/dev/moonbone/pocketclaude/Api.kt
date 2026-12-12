@@ -505,6 +505,24 @@ class Api(context: Context) {
         post("/agent/purchases/$purchaseId/human/continue", "{}")
     }
 
+    suspend fun routines(): List<dev.moonbone.pocketclaude.agent.Routine> =
+        agentJson.decodeFromString<dev.moonbone.pocketclaude.agent.RoutineList>(get("/agent/routines")).routines
+
+    /** Pauses or resumes a routine ([state] is "paused" or "active"). */
+    suspend fun setRoutineState(id: String, state: String) {
+        val body = agentJson.encodeToString(dev.moonbone.pocketclaude.agent.RoutineStateRequest.serializer(), dev.moonbone.pocketclaude.agent.RoutineStateRequest(state))
+        withContext(Dispatchers.IO) { call(request(url("/agent/routines/$id")).patch(body.toRequestBody(JSON_TYPE)).build()) }
+    }
+
+    suspend fun deleteRoutine(id: String) {
+        withContext(Dispatchers.IO) { call(request(url("/agent/routines/$id")).delete().build()) }
+    }
+
+    /** Runs a routine now, besides its schedule; the server answers at once and the result comes into the feed. */
+    suspend fun runRoutine(id: String) {
+        post("/agent/routines/$id/run", "{}")
+    }
+
     suspend fun deleteAgentReminder(id: String) {
         withContext(Dispatchers.IO) { call(request(url("/agent/reminders/$id")).delete().build()) }
     }

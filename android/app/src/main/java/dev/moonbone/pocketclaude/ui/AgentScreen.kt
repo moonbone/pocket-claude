@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Password
 import androidx.compose.material.icons.filled.Mail
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
@@ -597,6 +598,7 @@ private fun ActionCard(
         "purchase_login" -> Triple(Icons.AutoMirrored.Filled.Login, "Sign in to a shop", "Save & continue")
         "purchase_code" -> Triple(Icons.Default.Password, "Verification code", "Send code")
         "purchase_human" -> Triple(Icons.Default.Shield, "Verify you're human", "Open the page")
+        "routine" -> Triple(Icons.Default.Repeat, "משימה קבועה", "אשר")
         else -> Triple(Icons.Default.HourglassTop, a.kind.ifBlank { "Action" }, "Approve")
     }
     val approveLabel = when {
@@ -728,6 +730,15 @@ private fun ActionCard(
                 }
                 // Nothing to read out: the page itself is the question, and it opens from the button.
                 "purchase_human" -> Text(host, style = MaterialTheme.typography.headlineSmall)
+                "routine" -> {
+                    // The card's own title already names it; the payload's is only a fallback.
+                    if (a.title.isNullOrBlank()) Text(a.field("title"), style = contentDirection(MaterialTheme.typography.titleSmall), modifier = Modifier.fillMaxWidth())
+                    Field("מה לעשות", a.field("instruction"))
+                    Field("מתי", a.field("when"))
+                    Text("כלים שיותרו", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    ScopeChips(routineScopes(a.payload["scopes"]))
+                    Text("קריאה בלבד. שום דבר לא נשלח או משתנה בלי אישור נפרד.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 // A kind this app doesn't know yet: show the whole payload rather than hide it.
                 else -> a.payload.forEach { (key, value) -> Field(key, value.text()) }
             }
