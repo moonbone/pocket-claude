@@ -323,7 +323,7 @@ function plannerPrompt(c) {
     '  "kids_transaction" {"accountId": "...", "amount": 50, "description": "...", "date": "YYYY-MM-DD"}',
     '  (positive = deposit, negative = withdrawal, in shekels), or "kids_balance" {"accountId": "...",',
     '  "balance": 100, "description": "..."} to set a balance. accountId from list_accounts in this run.',
-    c.message
+    c.messages.length
       ? [
         '- Routines: when the owner asks for something to be done on a schedule ("every morning", "every',
         '  Tuesday at 8") or later at a set time, or asks for something now that needs a tool you don\'t have',
