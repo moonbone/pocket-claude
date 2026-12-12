@@ -493,6 +493,13 @@ async function applyPlan(run, plan, { open, proposals, departure, billTasks }) {
     done.reminders++;
   }
 
+  for (const c of plan.memoryChanges || []) {
+    if (!memory.get(c.id)) continue;
+    if (c.delete) memory.remove(c.id);
+    else memory.update(c.id, { text: c.text, edited: new Date().toISOString() });
+    log.info(`agent memory ${c.delete ? 'deleted' : 'rewritten'} run=${run.id} id=${c.id}`);
+    done.memoryChanges = (done.memoryChanges || 0) + 1;
+  }
   for (const text of plan.memory) {
     if (memory.list().some((m) => m.text === text)) continue;
     memory.create({ text, at: new Date().toISOString() });
@@ -721,7 +728,7 @@ async function runCycle(run) {
         due: p.due || undefined, canDraft: prompts.GMAIL_ID.test(p.threadId || '') && !drafted.has(p.threadId),
         canPay: payable.has(p.id) || undefined,
       })),
-      memory: memory.list().reverse().map((m) => m.text),
+      memory: memory.list().reverse().map((m) => ({ id: m.id, text: m.text })),
       // The conversation summary (tidy); `digest` above is the calendar.
       talk: getState().digest || '',
       calendarDays,
@@ -770,6 +777,7 @@ async function runCycle(run) {
         payable,
         billTasks,
         shops: require('./purchases').knownHosts(),
+        memoryById: new Map(memory.list().map((m) => [m.id, m.text])),
         routineScopes: require('./agent-routines').SCOPES,
         routineIds: new Set(require('./agent-routines').plannerView().map((r) => r.id)),
         parseSchedule: require('./agent-routines').parseSchedule,

@@ -354,8 +354,13 @@ function plannerPrompt(c) {
       ].join('\n')
       : '- No message from the owner this time: "reply" is null.',
     c.memoryAllowed
-      ? '- "memory": facts or preferences the owner told you in their message that you will need later (short, one per entry). Empty if none. Copy an address, a phone number or a link exactly as the owner wrote it: the server drops an entry with one that is not in their message.'
-      : '- "memory" must be empty this time (memory is only written when the owner writes to you).',
+      ? [
+        '- "memory": facts or preferences the owner told you in their message that you will need later (short, one per entry). Empty if none. Copy an address, a phone number or a link exactly as the owner wrote it: the server drops an entry with one that is not in their message.',
+        '- "memoryChanges": only when the owner asks you to change or forget something you remember (or tells you',
+        '  a remembered fact is no longer true): [{"id": "<id from MEMORY>", "text": "the corrected entry"}] to',
+        '  rewrite one, [{"id": "...", "delete": true}] to forget it. Say in "reply" what you changed.',
+      ].join('\n')
+      : '- "memory" and "memoryChanges" must be empty this time (memory is only written when the owner writes to you).',
     c.departure
       ? `- "brief": the owner has just left ${JSON.stringify(c.departure.place)} and is on the way. Write a short update for the way: errands from the tasks that can be done on the way, what is ahead this evening and tomorrow morning, what is due, anything waiting for their approval. Short enough to read at a red light.`
       : c.briefAllowed
@@ -371,7 +376,7 @@ function plannerPrompt(c) {
     ' "work": [{"type": "research", "taskId": "..."}, {"type": "draft_reply", "proposalId": "...", "instruction": "..."}, {"type": "purchase", "host": "...", "request": "...", "taskId": null}],',
     ' "actions": [{"kind": "email|event|event_update", "title": "...", "why": "...", "taskId": null, "payload": {}}],',
     ' "routines": [], "routineChanges": [],',
-    ' "memory": [], "reply": null}',
+    ' "memory": [], "memoryChanges": [], "reply": null}',
     'Action payloads:',
     '- email: {"to": ["a@b.com"], "cc": [], "subject": "...", "body": "plain text, no markdown"}',
     '- event: {"title": "...", "start": "YYYY-MM-DDTHH:MM", "end": "YYYY-MM-DDTHH:MM", "allDay": false, "location": "", "description": ""}',
@@ -648,7 +653,23 @@ function parsePlan(raw, ctx) {
       .map((c) => ({ id: c.id, state: c.state })).slice(0, 10)
     : [];
 
+  // On the owner's word only, to an entry that exists. A rewrite keeps the
+  // grounding rule: an address, a number or a link must be in the owner's
+  // message or already in the entry it replaces.
+  const seenMemory = new Set();
+  const memoryChanges = ctx.memoryAllowed
+    ? array(parsed.memoryChanges).map((c) => {
+      const old = typeof c?.id === 'string' && ctx.memoryById ? ctx.memoryById.get(c.id) : null;
+      if (!old || seenMemory.has(c.id)) return null;
+      seenMemory.add(c.id);
+      if (c.delete === true) return { id: c.id, delete: true };
+      const t = line(c.text, 300);
+      return t && t !== old && grounded(t, `${ctx.ownerText}\n${old}`) ? { id: c.id, text: t } : null;
+    }).filter(Boolean).slice(0, 10)
+    : [];
+
   return {
+    memoryChanges,
     routines,
     routineChanges,
     brief: ctx.briefAllowed ? text(parsed.brief, 3000) || null : null,

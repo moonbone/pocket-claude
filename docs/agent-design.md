@@ -154,6 +154,11 @@ with `{ "username", "password" }`, kept in `data/shop-logins.json`, mode 600),
 one that sent a code a `purchase_code` card (approve with `{ "code" }`); either
 starts preparing again.
 
+**Memory on the owner's word.** Besides adding entries, a cycle that answers the
+owner can rewrite or delete one (`memoryChanges` in the plan, by the entry's id), only
+when the owner asked. A rewrite may hold an address, a number or a link only if it is in
+the owner's message or already in the entry it replaces.
+
 **Routines.** When the owner asks for something once at a set time, on a schedule
 (daily, or on given weekdays at a time), or now with a tool the agent doesn't hold, the
 planner adds a routine (`agent-routines.js`). It never runs before the owner approves
