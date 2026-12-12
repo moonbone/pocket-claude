@@ -128,6 +128,13 @@ function approve(id, body) {
   if (action.needsCheck && given.confirmRetry !== true) {
     return { error: 'this action may already have gone out: check, then approve with confirmRetry', code: 409 };
   }
+  // A routine: approving it is what lets it run (agent-routines.js); nothing goes out here.
+  if (action.kind === 'routine') {
+    const { action: done, error, code } = require('./agent-routines').approve(action);
+    if (error) return { error, code };
+    log.info(`agent action approved id=${id}`, 'kind=routine');
+    return { action: agent.publicAction(done) };
+  }
   // Purchases have their own flow (purchases.js): preparing in the browser, ordering after this.
   if (action.kind.startsWith('purchase')) {
     const { action: done, error, code } = require('./purchases').approve(action, given);
@@ -158,6 +165,7 @@ function dismiss(id) {
   if (!['pending', 'failed'].includes(action.state)) return { error: `the action is ${action.state}`, code: 409 };
   log.info(`agent action dismissed id=${id}`);
   if (action.kind.startsWith('purchase')) require('./purchases').dismiss(action);
+  if (action.kind === 'routine') require('./agent-routines').dismissed(action);
   return { action: agent.publicAction(agent.actions.update(id, { state: 'dismissed', needsCheck: false })) };
 }
 

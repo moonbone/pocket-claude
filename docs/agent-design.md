@@ -154,6 +154,19 @@ with `{ "username", "password" }`, kept in `data/shop-logins.json`, mode 600),
 one that sent a code a `purchase_code` card (approve with `{ "code" }`); either
 starts preparing again.
 
+**Routines.** When the owner asks for something once at a set time, on a schedule
+(daily, or on given weekdays at a time), or now with a tool the agent doesn't hold, the
+planner adds a routine (`agent-routines.js`). It never runs before the owner approves
+its card, kind `routine`, payload `{ routineId, title, instruction, when, scopes: [{id,
+label}] }`; approving runs nothing outside, it lets the routine run. Each run gets only
+the read tools the card named (`ROUTINE_SCOPES`: mail, calendar, drive, kids, web) and
+a prompt built from the approved instruction; it reports to the feed (kind `work`) and
+the routine's task. Routes: `GET /agent/routines` → `{ routines: [{ id, title,
+instruction, when, schedule, scopes, taskId, state: pending|active|paused|done, lastRun:
+{ at, ok, text }, nextRun, runs }] }`, `PATCH /agent/routines/:id` `{ state:
+active|paused }`, `DELETE /agent/routines/:id`, `POST /agent/routines/:id/run`. Limits:
+20 routines, 30 runs a day, 20 calls per tool per run.
+
 **A "not a robot" check is for a person.** When a page shows one (reCAPTCHA and the
 like), the browser run never tries to pass it: it stops with `needs_human`, leaves
 its tab open and a card of kind `purchase_human` (payload `{ purchaseId, host }`)

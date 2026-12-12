@@ -61,6 +61,7 @@ anything that sends or shares must never meet in one run:
 | Agent: research worker | WebSearch only; the server builds the prompt from the task, never from the planner's text | `agent-tools.js` |
 | Agent: draft-reply worker | Gmail `get_thread`, held to the one thread; the recipient is read from what it returned | `agent-tools.js` |
 | Agent: executor, after the owner approved | exactly one write tool for the approved kind (Gmail send or reply, Calendar create or update, Kids Cash add_transaction or set_balance), held to one call with exactly the approved arguments | `agent-tools.js`, `agent-actions.js` |
+| Agent: routine (once or on a schedule), after the owner approved its card | only the read tools the card named: mail, calendar, Drive/Docs, Kids Cash, web search; mail and web may be together (owner's decision, 2026-12-12) | `agent-tools.js` `ROUTINE_SCOPES`, `agent-routines.js` |
 | Keep list from a photo | none to read; then Chrome on keep.google.com only | `keep.js` |
 
 The owner reviews `task-tools.js` directly: keep it the single place for the reply

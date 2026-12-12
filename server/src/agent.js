@@ -179,6 +179,7 @@ function prune() {
     const passed = a.kind === 'event' && (a.payload.allDay ? a.payload.end < nowLocal.slice(0, 10) : a.payload.start < nowLocal);
     if (passed || Date.parse(a.updated || a.created) < stale) {
       actions.update(a.id, { state: 'dismissed', expired: true });
+      if (a.kind === 'routine') require('./agent-routines').dismissed(a);
       log.info(`agent action expired id=${a.id}`, `kind=${a.kind}`, passed ? 'its time has passed' : `unanswered for ${EXPIRE_DAYS} days`);
     }
   }
@@ -428,6 +429,15 @@ async function applyPlan(run, plan, { open, proposals, departure, billTasks }) {
   for (const n of plan.notes) {
     addFeed({ kind: 'note', title: n.title, text: n.text, taskId: n.taskId, notify: n.notify });
     done.notes++;
+  }
+  const routines = require('./agent-routines');
+  for (const c of plan.routineChanges || []) {
+    const out = routines.setState(c.id, c.state);
+    if (out.error) log.error(`agent routine change run=${run.id} id=${c.id}`, out.error);
+    else done.routineChanges = (done.routineChanges || 0) + 1;
+  }
+  for (const r of plan.routines || []) {
+    if (routines.propose(r)) done.routines = (done.routines || 0) + 1;
   }
 
   // Titles compared trimmed and case-insensitive, against the open tasks and
@@ -692,6 +702,7 @@ async function runCycle(run) {
       departure: departure ? { place: departure.name } : null,
       places: places().map((pl) => pl.name),
       shops: require('./purchases').knownHosts(),
+      routines: require('./agent-routines').plannerView(),
       memoryAllowed: message,
       tasks: open.map((t) => ({
         id: t.id,
@@ -759,6 +770,9 @@ async function runCycle(run) {
         payable,
         billTasks,
         shops: require('./purchases').knownHosts(),
+        routineScopes: require('./agent-routines').SCOPES,
+        routineIds: new Set(require('./agent-routines').plannerView().map((r) => r.id)),
+        parseSchedule: require('./agent-routines').parseSchedule,
         memoryAllowed: message,
         message,
         limits: LIMITS,
@@ -770,7 +784,7 @@ async function runCycle(run) {
     }
     log.info(`agent plan run=${run.id}`, `ms=${Date.now() - planStarted}`, JSON.stringify({
       notes: plan.notes.length, tasks: plan.tasks.length, adopt: plan.adopt.length, reminders: plan.reminders.length,
-      work: plan.work.length, actions: plan.actions.length, memory: plan.memory.length, brief: Boolean(plan.brief), reply: Boolean(plan.reply),
+      work: plan.work.length, actions: plan.actions.length, routines: plan.routines.length, routineChanges: plan.routineChanges.length, memory: plan.memory.length, brief: Boolean(plan.brief), reply: Boolean(plan.reply),
     }));
     if (message && !plan.reply) log.error(`agent plan run=${run.id} has no reply to the owner`);
 
@@ -1001,6 +1015,7 @@ function start() {
   }
   prune();
   for (const r of reminders.list()) if (r.state === 'scheduled') scheduleReminder(r);
+  require('./agent-routines').start();
   scheduleSlots();
 }
 

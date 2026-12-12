@@ -134,4 +134,41 @@ const executorRun = (kind, args) => ({
   guard: { [EXECUTOR_TOOLS[kind]]: { exact: args, max: 1 } },
 });
 
-module.exports = { KIDS, OBSERVER_RUN, PLANNER_RUN, TIDY_RUN, ROUTER_RUN, RESEARCH_RUN, draftReplyRun, billRun, executorRun, EXECUTOR_TOOLS };
+// Routines (agent-routines.js): a job the owner asked for, once or on a
+// schedule, that may need tools the agent doesn't hold. The owner approves
+// each routine on a card that shows its instruction, its schedule and the
+// tools by name; until then it doesn't run, and it gets only those tools.
+// Read only: nothing here sends, writes, shares or deletes. What a routine
+// finds goes to the feed; anything to do outside is an approval card as ever.
+//
+// An exception to the rule at the top, by the owner's decision (2026-12-12):
+// a routine may hold mail and web search together, so "look in my mail for X
+// and check it on the web" works, as a reply on a task already does. A web
+// query can carry text from the mail out; the owner accepted that for
+// routines they approved one by one.
+const DRIVE = 'mcp__claude_ai_Google_Drive__';
+const DOCS = 'mcp__claude_ai_Google_Docs__';
+const ROUTINE_SCOPES = {
+  // Not: anything that drafts, sends, labels or deletes.
+  mail: { label: 'קריאת מייל', tools: [`${GMAIL}search_threads`, `${GMAIL}get_thread`, `${GMAIL}get_message`, `${GMAIL}list_labels`] },
+  // Not: create, update, delete, respond, suggest_time.
+  calendar: { label: 'קריאת היומן', tools: [CALENDAR_TOOLS.list, CALENDAR_TOOLS.search, CALENDAR_TOOLS.get, CALENDAR_TOOLS.listCalendars] },
+  // Not: create, update, copy, share, trash, download.
+  drive: { label: 'קריאת קבצים ב-Drive ו-Docs', tools: [`${DRIVE}search_files`, `${DRIVE}list_recent_files`, `${DRIVE}get_file_metadata`, `${DRIVE}read_file_content`, `${DOCS}read_doc`] },
+  kids: { label: 'קריאת Kids Cash', tools: [`${KIDS}whoami`, `${KIDS}list_accounts`, `${KIDS}get_account`] },
+  web: { label: 'חיפוש באינטרנט', builtin: ['WebSearch'] },
+};
+const ROUTINE_MAX_CALLS = 20;
+
+const routineRun = (scopes) => {
+  const connectors = scopes.flatMap((s) => ROUTINE_SCOPES[s]?.tools || []);
+  const builtin = scopes.flatMap((s) => ROUTINE_SCOPES[s]?.builtin || []);
+  return {
+    tools: builtin,
+    allowedTools: [...connectors, ...builtin],
+    calendar: connectors.length > 0,
+    guard: Object.fromEntries([...connectors, ...builtin].map((t) => [t, { max: ROUTINE_MAX_CALLS }])),
+  };
+};
+
+module.exports = { ROUTINE_SCOPES, routineRun, KIDS, OBSERVER_RUN, PLANNER_RUN, TIDY_RUN, ROUTER_RUN, RESEARCH_RUN, draftReplyRun, billRun, executorRun, EXECUTOR_TOOLS };

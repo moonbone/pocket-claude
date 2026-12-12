@@ -81,6 +81,28 @@ router.get('/purchases/:id/shots/:name', (req, res) => {
   res.sendFile(file, { cacheControl: false });
 });
 
+// Routines (agent-routines.js): the list, pausing, resuming, deleting, running now.
+// Creating one is the planner's, on the owner's message, and waits for its card.
+router.get('/routines', (req, res) => res.json({ routines: require('./agent-routines').list() }));
+
+router.patch('/routines/:id', (req, res) => {
+  const out = require('./agent-routines').setState(req.params.id, req.body?.state);
+  if (out.error) return res.status(out.code || 500).json({ error: out.error });
+  res.json(out);
+});
+
+router.delete('/routines/:id', (req, res) => {
+  const out = require('./agent-routines').setState(req.params.id, 'deleted');
+  if (out.error) return res.status(out.code || 500).json({ error: out.error });
+  res.json({ ok: true });
+});
+
+router.post('/routines/:id/run', (req, res) => {
+  const out = require('./agent-routines').runNow(req.params.id);
+  if (out.error) return res.status(out.code || 500).json({ error: out.error });
+  res.status(202).json(out);
+});
+
 // A person passing a "not a robot" check from the phone (purchases.js, human-check.js).
 router.get('/purchases/:id/human/screen', async (req, res) => {
   const out = await require('./purchases').humanScreen(req.params.id);
