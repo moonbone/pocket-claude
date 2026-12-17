@@ -46,6 +46,7 @@ class PocketSession(context: Context) : VoiceInteractionSession(context), Lifecy
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         conversation.resetScreen()
+        conversation.visible = true
         super.onShow(args, showFlags)
         registry.currentState = Lifecycle.State.RESUMED
         conversation.listen()
@@ -64,6 +65,7 @@ class PocketSession(context: Context) : VoiceInteractionSession(context), Lifecy
     }
 
     override fun onHide() {
+        conversation.visible = false
         conversation.stop()
         registry.currentState = Lifecycle.State.CREATED
         super.onHide()

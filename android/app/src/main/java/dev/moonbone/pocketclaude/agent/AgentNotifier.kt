@@ -92,6 +92,19 @@ object AgentNotifier {
         NotificationManagerCompat.from(context).notify(TAG_REMINDER, id.hashCode(), notification)
     }
 
+    /** The answer to a request from the assistant overlay, when the overlay closed before it came. */
+    fun commandReply(context: Context, text: String, failed: Boolean) {
+        if (text.isBlank() || !allowed(context)) return
+        channels(context)
+        val id = (System.currentTimeMillis() % Int.MAX_VALUE).toInt()
+        val builder = NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentIntent(openAssistant(context))
+            .setAutoCancel(true)
+        val thread = AssistantMessaging.Thread(CHANNEL, TAG, id, if (failed) "הבקשה נכשלה: $text" else text, System.currentTimeMillis())
+        NotificationManagerCompat.from(context).notify(TAG, id, AssistantMessaging.decorate(context, builder, thread).build())
+    }
+
     /** New feed items the agent flagged; each its own notification, or one summary for many. */
     fun items(context: Context, items: List<FeedItem>) {
         if (items.isEmpty() || !allowed(context)) return

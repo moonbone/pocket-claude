@@ -7,6 +7,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import dev.moonbone.pocketclaude.agent.AgentNotifier
+import dev.moonbone.pocketclaude.assistant.RequestKeeper
 import kotlin.coroutines.cancellation.CancellationException
 
 /** Outlives any one screen, so a reply still lands in History after the overlay closes. */
@@ -34,6 +36,9 @@ class Conversation(context: Context) {
 
     // Only the latest request may update the screen.
     private var requestSeq = 0
+
+    /** False while the assistant overlay is closed: a reply that comes then is notified instead. */
+    var visible = true
 
     // What was on screen when the overlay opened, and whether the owner chose to share it.
     private val _screen = MutableStateFlow<ScreenContext?>(null)
@@ -88,28 +93,50 @@ class Conversation(context: Context) {
         val lang = prefs.lang
         _state.value = TalkState(phase = Phase.Thinking, heard = text)
         val shared = _screen.value?.takeIf { _shareScreen.value && !it.isEmpty }
+        RequestKeeper.begin(app)
         AppScope.launch {
-            val result = try {
-                request(lang, seq, shared?.let { api.uploadScreen(it) })
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                history.add(HistoryEntry(System.currentTimeMillis(), text.ifEmpty { "(voice)" }, e.message ?: e.toString(), error = true))
-                if (seq == requestSeq) _state.update { it.copy(phase = Phase.Idle, error = e.message ?: e.toString()) }
-                return@launch
+            try {
+                deliver(text, lang, seq, shared, request)
+            } finally {
+                RequestKeeper.end(app)
             }
-            val failed = result.status != "done"
-            val reply = if (failed) result.error ?: "Claude failed" else result.reply.orEmpty()
-            history.add(HistoryEntry(System.currentTimeMillis(), result.text?.ifEmpty { null } ?: text.ifEmpty { "(voice)" }, reply, result.sessionUrl, failed))
-            if (seq != requestSeq) return@launch
-            if (failed) {
-                _state.update { it.copy(phase = Phase.Idle, error = reply) }
-            } else if (prefs.speakReplies) {
-                _state.update { it.copy(phase = Phase.Speaking, reply = reply, sessionUrl = result.sessionUrl) }
-                speaker.speak(result.speak ?: reply, lang)
-            } else {
-                _state.update { it.copy(phase = Phase.Idle, reply = reply, sessionUrl = result.sessionUrl) }
-            }
+        }
+    }
+
+    private suspend fun deliver(
+        text: String,
+        lang: String,
+        seq: Int,
+        shared: ScreenContext?,
+        request: suspend (lang: String, seq: Int, screenId: String?) -> Command,
+    ) {
+        val result = try {
+            request(lang, seq, shared?.let { api.uploadScreen(it) })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            history.add(HistoryEntry(System.currentTimeMillis(), text.ifEmpty { "(voice)" }, e.message ?: e.toString(), error = true))
+            if (!visible) AgentNotifier.commandReply(app, e.message ?: e.toString(), failed = true)
+            if (seq == requestSeq) _state.update { it.copy(phase = Phase.Idle, error = e.message ?: e.toString()) }
+            return
+        }
+        val failed = result.status != "done"
+        val reply = if (failed) result.error ?: "Claude failed" else result.reply.orEmpty()
+        history.add(HistoryEntry(System.currentTimeMillis(), result.text?.ifEmpty { null } ?: text.ifEmpty { "(voice)" }, reply, result.sessionUrl, failed))
+        // The overlay closed while it worked: the answer comes as a notification. Not a hand-off
+        // to the agent ("the answer will come in a notification"): the agent's answer notifies itself.
+        if (!visible) {
+            if (failed || result.agentRun == null) AgentNotifier.commandReply(app, reply, failed)
+            return
+        }
+        if (seq != requestSeq) return
+        if (failed) {
+            _state.update { it.copy(phase = Phase.Idle, error = reply) }
+        } else if (prefs.speakReplies) {
+            _state.update { it.copy(phase = Phase.Speaking, reply = reply, sessionUrl = result.sessionUrl) }
+            speaker.speak(result.speak ?: reply, lang)
+        } else {
+            _state.update { it.copy(phase = Phase.Idle, reply = reply, sessionUrl = result.sessionUrl) }
         }
     }
 

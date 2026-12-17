@@ -117,6 +117,12 @@
                 android:resource="@xml/recognition_service" />
         </service>
 
+        <!-- Keeps a request to Claude going after the assistant overlay closes. -->
+        <service
+            android:name=".assistant.RequestKeeper"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
+
         <service
             android:name=".meetings.MeetingRecorderService"
             android:exported="false"
