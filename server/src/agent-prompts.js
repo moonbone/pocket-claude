@@ -340,6 +340,10 @@ function plannerPrompt(c) {
         '  [{"id": "...", "state": "paused|active|deleted"}]. To change one, delete it and add the new one.',
       ].join('\n')
       : '- "routines" and "routineChanges" must be empty this time (only when the owner writes to you).',
+    '- Google Docs, only when the owner asked in their message: "doc_create" {"title": "...", "content": "plain',
+    '  text"} makes a new document in their Drive; "doc_append" {"documentId": "...", "text": "..."} adds text',
+    '  at the end of one from DOCUMENTS (a document the owner linked to, or one you made). Each is an',
+    '  approval card with the full text. You can\'t read a document here; for that, a routine with "drive".',
     '- A reminder can be by place instead of time: {"place": "<a name from PLACES>", "on": "arrive|leave",',
     '  "distanceKm": 1, "text": "..."}. "arrive" rings when the owner gets within distanceKm of the place',
     '  (1 unless they said another distance); "leave" rings as soon as they leave it, so they can do',
@@ -406,6 +410,8 @@ function plannerPrompt(c) {
     ...json(c.shops || []),
     '--- PLACES ---',
     ...json(c.places || []),
+    '--- DOCUMENTS (you may append to these) ---',
+    ...json(c.docs || []),
     '--- ROUTINES ---',
     ...json(c.routines || []),
     '--- REMINDERS SET ---',
@@ -497,6 +503,11 @@ function kidsAccounts(responses) {
 // Shekels, up to two decimals.
 const shekels = (v) => (typeof v === 'number' && Number.isFinite(v) && Math.round(v * 100) === v * 100 && Math.abs(v) <= 100000 ? v : null);
 
+const MAX_DOC = 20000;
+// A Google Doc's id in a link the owner pasted.
+const DOC_LINK = /docs\.google\.com\/document\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]{20,})/g;
+const docIdsIn = (t) => [...String(t || '').matchAll(DOC_LINK)].map((m) => m[1]);
+
 function actionPayload(kind, p, ctx) {
   if (!p || typeof p !== 'object' || Array.isArray(p)) return null;
   if (kind === 'kids_transaction' || kind === 'kids_balance') {
@@ -524,6 +535,20 @@ function actionPayload(kind, p, ctx) {
     // mail, and "send this to the address in the email" must come to nothing.
     if (!to || !cc || ![...to, ...cc].every((a) => ctx.knownAddresses.has(a.toLowerCase()))) return null;
     return subject && body ? { to, cc, subject, body } : null;
+  }
+  // Google Docs: only on the owner's word this cycle. Appending only to a
+  // document the owner linked to in a message, or one the agent made
+  // (ctx.knownDocs: id → title); the card shows which.
+  if (kind === 'doc_create') {
+    const title = line(p.title, 200);
+    const content = text(p.content, MAX_DOC);
+    return ctx.message && title && content ? { title, content } : null;
+  }
+  if (kind === 'doc_append') {
+    const id = typeof p.documentId === 'string' ? p.documentId.trim() : '';
+    const add = text(p.text, MAX_DOC);
+    if (!ctx.message || !add || !ctx.knownDocs?.has(id)) return null;
+    return { documentId: id, docTitle: ctx.knownDocs.get(id) || 'המסמך מהקישור שלך', text: add };
   }
   if (kind === 'event') return eventPayload(p, ctx.now);
   if (kind === 'event_update') {
@@ -624,7 +649,7 @@ function parsePlan(raw, ctx) {
   // the draft worker reads from the thread.
   const actions = array(parsed.actions)
     .map((a) => {
-      if (!['email', 'event', 'event_update', 'kids_transaction', 'kids_balance'].includes(a?.kind)) return null;
+      if (!['email', 'event', 'event_update', 'kids_transaction', 'kids_balance', 'doc_create', 'doc_append'].includes(a?.kind)) return null;
       const payload = actionPayload(a.kind, a.payload, ctx);
       const title = line(a.title, 150);
       if (!payload || !title) return null;
@@ -1084,13 +1109,17 @@ function toolArguments(kind, payload) {
   if (kind === 'kids_transaction') {
     return { account_id: payload.accountId, amount: payload.amount, description: payload.description, ...(payload.date && { date: payload.date }) };
   }
+  if (kind === 'doc_create') return { title: payload.title, textContent: payload.content, contentMimeType: 'text/plain' };
+  if (kind === 'doc_append') {
+    return { documentId: payload.documentId, requests: [{ insertText: { text: `\n${payload.text}`, endOfSegmentLocation: {} } }] };
+  }
   if (kind === 'kids_balance') {
     return { account_id: payload.accountId, balance: payload.balance, description: payload.description, ...(payload.date && { date: payload.date }) };
   }
   throw new Error(`unknown action kind ${kind}`);
 }
 
-const EXECUTOR_TOOL = { email: 'send_message', email_reply: 'reply', event: 'create_event', event_update: 'update_event', kids_transaction: 'add_transaction', kids_balance: 'set_balance' };
+const EXECUTOR_TOOL = { email: 'send_message', email_reply: 'reply', event: 'create_event', event_update: 'update_event', kids_transaction: 'add_transaction', kids_balance: 'set_balance', doc_create: 'create_file', doc_append: 'update_doc' };
 
 // The approved arguments (toolArguments) and nothing else: no feed, no task,
 // no mail. The guard holds the run to them (agent-tools.js, executorRun); the
@@ -1126,6 +1155,7 @@ function parseExecution(raw) {
 }
 
 module.exports = {
+  docIdsIn,
   observerPrompt, parseDigest, calendarEvents,
   plannerPrompt, parsePlan,
   researchPrompt, parseResearch, routinePrompt, parseRoutineResult,

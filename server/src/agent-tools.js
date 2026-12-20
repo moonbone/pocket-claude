@@ -23,6 +23,8 @@
 const { CALENDAR_TOOLS } = require('./claude');
 
 const GMAIL = 'mcp__claude_ai_Gmail__';
+const DRIVE = 'mcp__claude_ai_Google_Drive__';
+const DOCS = 'mcp__claude_ai_Google_Docs__';
 
 // The calendar observer: the next 48 hours. Invitations carry other people's
 // text, so nothing else: no web search, no mail, no write.
@@ -122,6 +124,12 @@ const EXECUTOR_TOOLS = {
   // its account, user or sharing tools.
   kids_transaction: `${KIDS}add_transaction`,
   kids_balance: `${KIDS}set_balance`,
+  // Google Docs: a new document in the owner's Drive (create_file, plain text
+  // that Drive turns into a Doc, no folder), or text added at the end of one
+  // the owner named or the agent made. Not: update_file, copy, share, trash,
+  // and no other update_doc request (replacing or deleting text, styles).
+  doc_create: `${DRIVE}create_file`,
+  doc_append: `${DOCS}update_doc`,
 };
 
 // `args` are the arguments built by the server from the approved payload
@@ -146,8 +154,6 @@ const executorRun = (kind, args) => ({
 // and check it on the web" works, as a reply on a task already does. A web
 // query can carry text from the mail out; the owner accepted that for
 // routines they approved one by one.
-const DRIVE = 'mcp__claude_ai_Google_Drive__';
-const DOCS = 'mcp__claude_ai_Google_Docs__';
 const ROUTINE_SCOPES = {
   // Not: anything that drafts, sends, labels or deletes.
   mail: { label: 'קריאת מייל', tools: [`${GMAIL}search_threads`, `${GMAIL}get_thread`, `${GMAIL}get_message`, `${GMAIL}list_labels`] },

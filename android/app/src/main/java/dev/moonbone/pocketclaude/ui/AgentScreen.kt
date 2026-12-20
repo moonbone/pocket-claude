@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EditCalendar
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Lightbulb
@@ -599,6 +600,8 @@ private fun ActionCard(
         "purchase_code" -> Triple(Icons.Default.Password, "Verification code", "Send code")
         "purchase_human" -> Triple(Icons.Default.Shield, "Verify you're human", "Open the page")
         "routine" -> Triple(Icons.Default.Repeat, "משימה קבועה", "אשר")
+        "doc_create" -> Triple(Icons.Default.Description, "New Google Doc", "Approve & create")
+        "doc_append" -> Triple(Icons.Default.Description, "Add to a Google Doc", "Approve & add")
         else -> Triple(Icons.Default.HourglassTop, a.kind.ifBlank { "Action" }, "Approve")
     }
     val approveLabel = when {
@@ -730,6 +733,17 @@ private fun ActionCard(
                 }
                 // Nothing to read out: the page itself is the question, and it opens from the button.
                 "purchase_human" -> Text(host, style = MaterialTheme.typography.headlineSmall)
+                // The whole text goes in as it reads here, plain text.
+                "doc_create" -> {
+                    Field("Title", a.field("title"))
+                    Field("Content", a.field("content"))
+                }
+                "doc_append" -> {
+                    Field("Document", a.field("docTitle"))
+                    // Built here from the id, so it's safe to tap.
+                    a.field("documentId").takeIf { it.isNotBlank() }?.let { Field("Link", "https://docs.google.com/document/d/$it/edit", links = true) }
+                    Field("Adds at the end", a.field("text"))
+                }
                 "routine" -> {
                     // The card's own title already names it; the payload's is only a fallback.
                     if (a.title.isNullOrBlank()) Text(a.field("title"), style = contentDirection(MaterialTheme.typography.titleSmall), modifier = Modifier.fillMaxWidth())

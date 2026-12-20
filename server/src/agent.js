@@ -250,6 +250,17 @@ function createAction({ kind, title, why, taskId, payload }) {
   return action;
 }
 
+// Documents the agent may append to: ones it made (an approved doc_create,
+// whose id is what Drive returned) and ones the owner linked to in a message.
+function knownDocs() {
+  const docs = new Map();
+  for (const i of sortedFeed()) if (i.kind === 'owner') for (const id of prompts.docIdsIn(i.text)) docs.set(id, null);
+  for (const a of actions.list()) {
+    if (a.kind === 'doc_create' && a.state === 'done' && /^[A-Za-z0-9_-]{20,}$/.test(a.externalId || '')) docs.set(a.externalId, a.payload.title);
+  }
+  return new Map([...docs].slice(-20));
+}
+
 // --- A cycle ---
 
 async function observe(runId, days) {
@@ -283,6 +294,8 @@ function actionSummary(a) {
     event_update: () => ({ eventId: p.eventId, current: p.current, changes: p.changes }),
     kids_transaction: () => ({ account: p.account, amount: p.amount, description: p.description }),
     kids_balance: () => ({ account: p.account, balance: p.balance, description: p.description }),
+    doc_create: () => ({ title: p.title }),
+    doc_append: () => ({ documentId: p.documentId, docTitle: p.docTitle }),
   }[a.kind];
   return { kind: a.kind, title: a.title, state: a.state, taskId: a.taskId || undefined, payload: brief ? brief() : undefined };
 }
@@ -710,6 +723,7 @@ async function runCycle(run) {
       places: places().map((pl) => pl.name),
       shops: require('./purchases').knownHosts(),
       routines: require('./agent-routines').plannerView(),
+      docs: [...knownDocs()].map(([id, title]) => ({ id, title: title || "(a document the owner linked to)" })),
       memoryAllowed: message,
       tasks: open.map((t) => ({
         id: t.id,
@@ -777,6 +791,7 @@ async function runCycle(run) {
         payable,
         billTasks,
         shops: require('./purchases').knownHosts(),
+        knownDocs: knownDocs(),
         memoryById: new Map(memory.list().map((m) => [m.id, m.text])),
         routineScopes: require('./agent-routines').SCOPES,
         routineIds: new Set(require('./agent-routines').plannerView().map((r) => r.id)),

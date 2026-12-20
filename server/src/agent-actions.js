@@ -27,6 +27,8 @@ const DONE_TEXT = {
   event_update: 'האירוע עודכן ביומן.',
   kids_transaction: 'נרשם ב-Kids Cash.',
   kids_balance: 'היתרה עודכנה ב-Kids Cash.',
+  doc_create: 'המסמך נוצר ב-Drive.',
+  doc_append: 'הטקסט נוסף למסמך.',
 };
 const UNSURE_TEXT = 'לא ברור אם הפעולה בוצעה. כדאי לבדוק לפני שמאשרים שוב.';
 
@@ -59,6 +61,17 @@ function edited(action, body) {
 // The call either never passed the guard (nothing went out: safe to try
 // again), or passed and the tool answered (done), or passed and then failed
 // or was cut off. Only the first is known not to have happened.
+function createdId(response) {
+  const raw = String(response?.response || '');
+  try {
+    const id = JSON.parse(raw)?.id;
+    if (typeof id === 'string' && /^[A-Za-z0-9_-]{20,}$/.test(id)) return id;
+  } catch {
+    // not JSON: look for the id in the text
+  }
+  return (/"id"\s*:\s*"([A-Za-z0-9_-]{20,})"/.exec(raw) || [])[1] || null;
+}
+
 function outcome(action, seen, answer) {
   const tool = EXECUTOR_TOOLS[action.kind];
   const failed = (error, needsCheck) => ({ state: 'failed', result: null, error, needsCheck });
@@ -70,7 +83,11 @@ function outcome(action, seen, answer) {
     return failed(refused.length ? 'הפעולה לא בוצעה: Claude ניסה לשנות אותה ונעצר. אפשר לאשר שוב.' : 'הפעולה לא בוצעה. אפשר לאשר שוב.', false);
   }
   const answered = seen.responses.some((r) => r.tool === tool);
-  if (answered && answer?.ok) return { state: 'done', result: DONE_TEXT[action.kind], error: null, needsCheck: false, externalId: answer.id || null };
+  if (answered && answer?.ok) {
+    // A new document's id from Drive's own answer, not the run's: it is what may be appended to later.
+    const externalId = action.kind === 'doc_create' ? createdId(seen.responses.find((r) => r.tool === tool)) : answer.id || null;
+    return { state: 'done', result: DONE_TEXT[action.kind], error: null, needsCheck: false, externalId };
+  }
   // The tool said it failed. A send can fail on the way back too, so the
   // owner still checks before a second try.
   if (!answered && seen.failures.some((f) => f.tool === tool)) return failed('הפעולה נכשלה אצל Google. כדאי לבדוק לפני שמאשרים שוב.', true);

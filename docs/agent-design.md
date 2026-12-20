@@ -159,6 +159,12 @@ owner can rewrite or delete one (`memoryChanges` in the plan, by the entry's id)
 when the owner asked. A rewrite may hold an address, a number or a link only if it is in
 the owner's message or already in the entry it replaces.
 
+**Google Docs.** Only when the owner asked in their message, the planner may propose
+`doc_create` `{ title, content }` (Drive `create_file`, plain text made a Doc, no folder)
+or `doc_append` `{ documentId, docTitle, text }` (Docs `update_doc`, one `insertText` at
+the end of the body). Appending is only to a document the owner linked to in a message
+or one an approved `doc_create` made; the new document's id is read from Drive's answer.
+
 **Routines.** When the owner asks for something once at a set time, on a schedule
 (daily, or on given weekdays at a time), or now with a tool the agent doesn't hold, the
 planner adds a routine (`agent-routines.js`). It never runs before the owner approves
