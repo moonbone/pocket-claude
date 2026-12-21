@@ -81,6 +81,14 @@ router.get('/purchases/:id/shots/:name', (req, res) => {
   res.sendFile(file, { cacheControl: false });
 });
 
+// A screenshot of a page a task's browser filled or sent (task-browser.js).
+router.get('/browser/:id/shots/:name', (req, res) => {
+  const file = require('./task-browser').shotPath(req.params.id, req.params.name);
+  if (!file) return res.status(404).json({ error: 'no such screenshot' });
+  res.set('Cache-Control', 'private, no-store');
+  res.sendFile(file, { cacheControl: false });
+});
+
 // Routines (agent-routines.js): the list, pausing, resuming, deleting, running now.
 // Creating one is the planner's, on the owner's message, and waits for its card.
 router.get('/routines', (req, res) => res.json({ routines: require('./agent-routines').list() }));

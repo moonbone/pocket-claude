@@ -1039,6 +1039,7 @@ function start() {
   prune();
   for (const r of reminders.list()) if (r.state === 'scheduled') scheduleReminder(r);
   require('./agent-routines').start();
+  require('./task-browser').startUp();
   scheduleSlots();
 }
 

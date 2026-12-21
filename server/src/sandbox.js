@@ -11,7 +11,7 @@ const HOME = os.homedir();
 // home directory and mount in only what `claude` genuinely needs to run.
 // Nothing else on the filesystem exists as far as the sandboxed process is
 // concerned — no .env, no ssh keys, no project files.
-function sandboxArgs({ mediaDir, configCopy, credsDir, guardDir }) {
+function sandboxArgs({ mediaDir, configCopy, credsDir, guardDir, mcpDir }) {
   const args = [
     // The parent process has POCKET_TOKEN and STT_TOKEN in its
     // environment, and bwrap inherits the environment by default. /proc is
@@ -93,6 +93,15 @@ function sandboxArgs({ mediaDir, configCopy, credsDir, guardDir }) {
     // The values for placeholders, when the run has any: read by the hook only.
     const secrets = path.join(guardDir, 'secrets.json');
     if (require('fs').existsSync(secrets)) args.push('--ro-bind', secrets, '/guard/secrets.json');
+  }
+
+  // A run with its own MCP server (claude.js, `mcp`): its config, and the
+  // server's node_modules it runs from, both read-only.
+  if (mcpDir) {
+    args.push(
+      '--ro-bind', path.join(mcpDir, 'mcp.json'), '/mcp/mcp.json',
+      '--ro-bind', path.join(__dirname, '..', 'node_modules'), '/mcp/node_modules',
+    );
   }
 
   args.push('--chdir', mediaDir || '/tmp');

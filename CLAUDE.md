@@ -62,6 +62,8 @@ anything that sends or shares must never meet in one run:
 | Agent: draft-reply worker | Gmail `get_thread`, held to the one thread; the recipient is read from what it returned | `agent-tools.js` |
 | Agent: executor, after the owner approved | exactly one write tool for the approved kind (Gmail send or reply, Calendar create or update, Kids Cash add_transaction or set_balance, Drive create_file for a new Doc, Docs update_doc to add text at a Doc's end), held to one call with exactly the approved arguments | `agent-tools.js`, `agent-actions.js` |
 | Agent: routine (once or on a schedule), after the owner approved its card | only the read tools the card named: mail, calendar, Drive/Docs, Kids Cash, web search; mail and web may be together (owner's decision, 2026-12-12) | `agent-tools.js` `ROUTINE_SCOPES`, `agent-routines.js` |
+| Task: browser job, when the owner's message on a task asks for one | Playwright's MCP server on a Chromium of its own (empty profile, internet only through a proxy that refuses home and private addresses, every non-GET request blocked until approval); no connectors; prompt from the task and the owner's words | `web-browser.js`, `task-browser.js` |
+| Task: sending the form, after the owner approved its card | the same browser, unlocked: snapshot and one click on the named button | `task-browser.js` |
 | Keep list from a photo | none to read; then Chrome on keep.google.com only | `keep.js` |
 
 The owner reviews `task-tools.js` directly: keep it the single place for the reply

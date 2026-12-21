@@ -175,8 +175,16 @@ function writeConfigCopy(target, allowedTools, mediaDir) {
 }
 
 // `kind` names the part of the server that runs it, for the usage log (usage.js).
-function runClaude({ prompt, kind = 'other', allowedTools = [], tools = null, images = [], mediaDir = null, calendar = false, guard = null, secrets = null, timeout = 120000 }) {
-  let tmpDir, configCopy, credsDir, credsOriginal, guardDir;
+function runClaude({ prompt, kind = 'other', allowedTools = [], tools = null, images = [], mediaDir = null, calendar = false, guard = null, secrets = null, mcp = null, timeout = 120000 }) {
+  let tmpDir, configCopy, credsDir, credsOriginal, guardDir, mcpDir;
+  // `mcp` (pocket-claude addition): { mcpServers } for one run, loaded alone
+  // (--strict-mcp-config), so no claude.ai connector comes with it. Paths in it
+  // are as the sandbox sees them: the server's node_modules is /mcp/node_modules.
+  if (mcp) {
+    if (calendar) throw new Error('a run with its own MCP server has no connectors');
+    mcpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pocket-claude-mcp-'));
+    fs.writeFileSync(path.join(mcpDir, 'mcp.json'), JSON.stringify(mcp), { mode: 0o600 });
+  }
   if (guard) {
     guardDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pocket-claude-guard-'));
     fs.writeFileSync(path.join(guardDir, 'rules.json'), JSON.stringify(guard));
@@ -201,7 +209,7 @@ function runClaude({ prompt, kind = 'other', allowedTools = [], tools = null, im
   // visible and its model/effort preferences do not apply. Pass them explicitly
   // or the run silently falls back to the default model.
   const args = [
-    ...sandboxArgs({ mediaDir, configCopy, credsDir, guardDir }),
+    ...sandboxArgs({ mediaDir, configCopy, credsDir, guardDir, mcpDir }),
     'claude',
     '-p',
     // The prompt goes on stdin: as an argument, a long one (a task review with
@@ -216,6 +224,7 @@ function runClaude({ prompt, kind = 'other', allowedTools = [], tools = null, im
   if (tools) args.push('--tools', tools.join(','));
   if (allowedTools.length) args.push('--allowedTools', ...allowedTools);
   if (guard) args.push('--settings', GUARD_SETTINGS);
+  if (mcpDir) args.push('--mcp-config', '/mcp/mcp.json', '--strict-mcp-config');
 
   return new Promise((resolve, reject) => {
     const child = execFile('bwrap', args, { timeout, maxBuffer: 50 * 1024 * 1024 }, (error, stdout, stderr) => {
@@ -223,6 +232,7 @@ function runClaude({ prompt, kind = 'other', allowedTools = [], tools = null, im
       const result = lines.find((msg) => msg.type === 'result');
       const spent = usage.fromStream(lines, kind, !error);
       if (spent) usage.record(spent);
+      if (mcpDir) fs.rm(mcpDir, { recursive: true, force: true }, () => {});
       if (tmpDir) {
         syncCredentials(credsOriginal, path.join(credsDir, '.credentials.json'));
         fs.rm(tmpDir, { recursive: true, force: true }, () => {});

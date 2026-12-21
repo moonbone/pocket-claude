@@ -30,6 +30,9 @@ const KINDS = [
   { kind: 'task review', label: 'Hourly task review', description: 'Suggests the next step for each open task, every hour', recommended: 'sonnet' },
   // A conversation where the owner asks for real work (drafts, docs, research).
   { kind: 'task reply', label: 'Replies in a task', description: 'Answers what you write in a task, with mail, calendar and docs', recommended: 'opus' },
+  // Many steps on pages built for people; the form is checked on a card before it's sent.
+  { kind: 'task browser', label: 'Browser in a task', description: 'Fills in forms and reads sites in an empty browser, stops before sending', recommended: 'sonnet' },
+  { kind: 'agent routine', label: 'Assistant: routines', description: 'Runs a routine you approved, with the read tools it was given', recommended: 'sonnet' },
   { kind: 'inbox scan', label: 'Inbox scan', description: 'Twice a day: finds emails that need you to do something', recommended: 'sonnet' },
   // A classification of a sentence.
   { kind: 'voice router', label: 'Voice: routing', description: 'Decides whether a spoken request goes to the quick helper or the assistant', recommended: 'haiku' },

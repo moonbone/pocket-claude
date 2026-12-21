@@ -145,6 +145,13 @@ function approve(id, body) {
   if (action.needsCheck && given.confirmRetry !== true) {
     return { error: 'this action may already have gone out: check, then approve with confirmRetry', code: 409 };
   }
+  // A form a task's browser filled (task-browser.js): approving sends it, once.
+  if (action.kind === 'browser_submit') {
+    const { action: done, error, code } = require('./task-browser').approve(action);
+    if (error) return { error, code };
+    log.info(`agent action approved id=${id}`, 'kind=browser_submit');
+    return { action: agent.publicAction(done) };
+  }
   // A routine: approving it is what lets it run (agent-routines.js); nothing goes out here.
   if (action.kind === 'routine') {
     const { action: done, error, code } = require('./agent-routines').approve(action);
@@ -183,6 +190,7 @@ function dismiss(id) {
   log.info(`agent action dismissed id=${id}`);
   if (action.kind.startsWith('purchase')) require('./purchases').dismiss(action);
   if (action.kind === 'routine') require('./agent-routines').dismissed(action);
+  if (action.kind === 'browser_submit') require('./task-browser').dismissed(action);
   return { action: agent.publicAction(agent.actions.update(id, { state: 'dismissed', needsCheck: false })) };
 }
 

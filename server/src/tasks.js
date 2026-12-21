@@ -214,8 +214,16 @@ function replyPrompt(task) {
     '',
     CALENDAR_RULES,
     '',
+    'A browser: when the owner, in their last message, asks for something to be done on a website',
+    '(fill in a form, book an appointment, look something up that takes clicking through a site),',
+    'set "browser": true. A separate browser, empty and without their logins, then does it from their',
+    'own words and stops before sending anything; they approve the filled form on a card. In "reply"',
+    'say that the browser is on it and will report here; for a form, make sure the owner gave every',
+    'detail it needs (ask first, with "browser": false, if not). Not for anything that needs signing',
+    'in or paying.',
+    '',
     'Reply with ONLY a JSON object, no code fence, in this shape:',
-    '{"reply": "...", "suggestion": "..."}',
+    '{"reply": "...", "suggestion": "...", "browser": false}',
     '- reply: your answer, as plain text (no markdown headers), as short as it can be.',
     '- suggestion: one or two sentences, the next step on this task as things stand now.',
     '  It is shown on the task in the list.',
@@ -239,7 +247,7 @@ function parseReply(raw) {
   try {
     const parsed = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1));
     const reply = String(parsed.reply || '').trim();
-    if (reply) return { reply, suggestion: String(parsed.suggestion || '').trim() };
+    if (reply) return { reply, suggestion: String(parsed.suggestion || '').trim(), browser: parsed.browser === true };
   } catch {}
   // Better the answer without an updated suggestion than no answer.
   return { reply: raw.trim(), suggestion: '' };
@@ -257,10 +265,15 @@ async function runReply(id) {
       calendar: true,
       timeout: 300000,
     });
-    const { reply, suggestion } = parseReply(raw);
+    const { reply, suggestion, browser } = parseReply(raw);
     if (!tasks.get(id)) return;
     const now = new Date().toISOString();
     addMessage(id, 'claude', reply, { replying: false, ...(suggestion && { suggestion, suggested: now }) });
+    // The browser job is built from the owner's words (task-browser.js), not from this reply.
+    if (browser) {
+      const out = require('./task-browser').start(id);
+      if (out.error) addMessage(id, 'agent', `הדפדפן לא התחיל: ${out.error}`);
+    }
     log.info(`task reply done id=${id}`, `chars=${reply.length}`);
   } catch (err) {
     log.error(`task reply id=${id} failed`, err);

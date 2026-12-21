@@ -165,6 +165,17 @@ or `doc_append` `{ documentId, docTitle, text }` (Docs `update_doc`, one `insert
 the end of the body). Appending is only to a document the owner linked to in a message
 or one an approved `doc_create` made; the new document's id is read from Drive's answer.
 
+**A browser for a task.** When the owner asks on a task for something done on a website, the
+reply sets `browser: true` and `task-browser.js` runs a job in a Chromium of its own
+(`web-browser.js`): a new profile each job, the internet only (a proxy refuses loopback and
+private addresses), and every request other than GET aborted until approval, by the server's
+own CDP connection. The run gets only Playwright's MCP tools (no evaluate, no uploads) and a
+prompt built from the task and the owner's words. A filled form becomes a card, kind
+`browser_submit`, payload `{ jobId, url, host, pageTitle, submit, filled: [{field, value}],
+shots }`; screenshots at `GET /agent/browser/:jobId/shots/:name`. Approving unlocks the same
+browser and a run clicks the named button once (the guard allows one click). The browser
+closes after 45 minutes, on dismiss, after sending, and on a restart.
+
 **Routines.** When the owner asks for something once at a set time, on a schedule
 (daily, or on given weekdays at a time), or now with a tool the agent doesn't hold, the
 planner adds a routine (`agent-routines.js`). It never runs before the owner approves
