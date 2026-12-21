@@ -86,7 +86,7 @@ import kotlinx.serialization.json.JsonPrimitive
 // a model wrote it. Everything a model wrote is plain text, never a tappable link.
 
 /** A string list from the payload ("shots", "orderShots"); anything that isn't a string is skipped. */
-private fun AgentAction.names(key: String): List<String> =
+internal fun AgentAction.names(key: String): List<String> =
     (payload[key] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content }
 
 /** The cart: the shop, the screenshots, then what the assistant read from them, then the request. */
@@ -124,7 +124,7 @@ internal fun PurchaseDetails(a: AgentAction) {
             else "A shop you haven't bought from through the assistant before — check the address is the real shop",
         )
     }
-    ShotRow(a.field("purchaseId"), a.names("shots"))
+    ShotRow(ShotSource("purchases", a.field("purchaseId")), a.names("shots"))
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         val secondary = MaterialTheme.typography.bodySmall
         val color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -161,7 +161,7 @@ internal fun PurchaseDetails(a: AgentAction) {
 @Composable
 internal fun PurchaseOrderShots(a: AgentAction) {
     val shots = a.names("orderShots")
-    if (shots.isNotEmpty()) ShotRow(a.field("purchaseId"), shots, label = "The order page")
+    if (shots.isNotEmpty()) ShotRow(ShotSource("purchases", a.field("purchaseId")), shots, label = "The order page")
 }
 
 @Composable
@@ -234,8 +234,11 @@ internal fun PurchaseCodeField(host: String, code: String, enabled: Boolean, onC
     )
 }
 
+/** Where a card's screenshots are served from: /agent/{dir}/{id}/shots/{name}. */
+internal data class ShotSource(val dir: String, val id: String)
+
 /**
- * Decoded screenshots, by "purchaseId/name". Screenshots are big, so the cache is bounded by
+ * Decoded screenshots, by "dir/id/name". Screenshots are big, so the cache is bounded by
  * bytes; a shot that drops out is fetched again when it's shown again.
  */
 internal object Shots {
@@ -262,13 +265,13 @@ private sealed interface ShotState {
 }
 
 @Composable
-private fun rememberShot(purchaseId: String, name: String): ShotState {
+private fun rememberShot(source: ShotSource, name: String): ShotState {
     val context = LocalContext.current
-    val key = "$purchaseId/$name"
+    val key = "${source.dir}/${source.id}/$name"
     return produceState<ShotState>(Shots.cache.get(key)?.let { ShotState.Ready(it) } ?: ShotState.Loading, key) {
         if (value is ShotState.Ready) return@produceState
         value = try {
-            val bytes = Api(context).purchaseShot(purchaseId, name)
+            val bytes = Api(context).agentShot(source.dir, source.id, name)
             val image = withContext(Dispatchers.Default) { Shots.decode(bytes) }
             if (image != null) {
                 Shots.cache.put(key, image)
@@ -285,8 +288,8 @@ private fun rememberShot(purchaseId: String, name: String): ShotState {
 
 /** The screenshots as a row of thumbnails; a tap opens the full-screen viewer at that one. */
 @Composable
-internal fun ShotRow(purchaseId: String, names: List<String>, label: String = "What the browser showed") {
-    if (purchaseId.isBlank() || names.isEmpty()) return
+internal fun ShotRow(source: ShotSource, names: List<String>, label: String = "What the browser showed") {
+    if (source.id.isBlank() || names.isEmpty()) return
     var open by remember { mutableStateOf<Int?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -300,17 +303,17 @@ internal fun ShotRow(purchaseId: String, names: List<String>, label: String = "W
                         .clickable { open = i },
                     contentAlignment = Alignment.Center,
                 ) {
-                    ShotImage(purchaseId, name, ContentScale.Crop, Alignment.TopCenter, Modifier.fillMaxSize())
+                    ShotImage(source, name, ContentScale.Crop, Alignment.TopCenter, Modifier.fillMaxSize())
                 }
             }
         }
     }
-    open?.let { start -> ShotViewer(purchaseId, names, start) { open = null } }
+    open?.let { start -> ShotViewer(source, names, start) { open = null } }
 }
 
 @Composable
-private fun ShotImage(purchaseId: String, name: String, scale: ContentScale, alignment: Alignment, modifier: Modifier, dark: Boolean = false) {
-    when (val s = rememberShot(purchaseId, name)) {
+private fun ShotImage(source: ShotSource, name: String, scale: ContentScale, alignment: Alignment, modifier: Modifier, dark: Boolean = false) {
+    when (val s = rememberShot(source, name)) {
         ShotState.Loading -> CircularProgressIndicator(Modifier.size(24.dp))
         ShotState.Failed -> Text(
             "Couldn't load the screenshot",
@@ -328,7 +331,7 @@ private fun ShotImage(purchaseId: String, name: String, scale: ContentScale, ali
  * pans it instead of turning the page, and the arrows still move between shots.
  */
 @Composable
-private fun ShotViewer(purchaseId: String, names: List<String>, start: Int, onClose: () -> Unit) {
+private fun ShotViewer(source: ShotSource, names: List<String>, start: Int, onClose: () -> Unit) {
     val pager = rememberPagerState(initialPage = start) { names.size }
     val zoomed = remember { mutableStateMapOf<Int, Boolean>() }
     val scope = rememberCoroutineScope()
@@ -336,7 +339,7 @@ private fun ShotViewer(purchaseId: String, names: List<String>, start: Int, onCl
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             HorizontalPager(pager, userScrollEnabled = zoomed[pager.currentPage] != true, modifier = Modifier.fillMaxSize()) { page ->
-                ZoomableShot(purchaseId, names[page]) { zoomed[page] = it }
+                ZoomableShot(source, names[page]) { zoomed[page] = it }
             }
             Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("${pager.currentPage + 1} / ${names.size}", color = Color.White, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 8.dp).weight(1f))
@@ -363,7 +366,7 @@ private fun ShotViewer(purchaseId: String, names: List<String>, start: Int, onCl
 // transformable's canPan is what lets a drag on an unzoomed shot turn the page instead of panning.
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ZoomableShot(purchaseId: String, name: String, onZoomed: (Boolean) -> Unit) {
+private fun ZoomableShot(source: ShotSource, name: String, onZoomed: (Boolean) -> Unit) {
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     var size by remember { mutableStateOf(IntSize.Zero) }
@@ -391,7 +394,7 @@ private fun ZoomableShot(purchaseId: String, name: String, onZoomed: (Boolean) -
         contentAlignment = Alignment.Center,
     ) {
         ShotImage(
-            purchaseId,
+            source,
             name,
             ContentScale.Fit,
             Alignment.Center,

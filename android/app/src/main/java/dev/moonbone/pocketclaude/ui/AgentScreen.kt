@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.HourglassTop
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Password
 import androidx.compose.material.icons.filled.Mail
@@ -108,6 +109,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import java.io.IOException
 
@@ -599,6 +601,7 @@ private fun ActionCard(
         "purchase_login" -> Triple(Icons.AutoMirrored.Filled.Login, "Sign in to a shop", "Save & continue")
         "purchase_code" -> Triple(Icons.Default.Password, "Verification code", "Send code")
         "purchase_human" -> Triple(Icons.Default.Shield, "Verify you're human", "Open the page")
+        "browser_submit" -> Triple(Icons.Default.Language, "Send a form", "Approve & send")
         "routine" -> Triple(Icons.Default.Repeat, "משימה קבועה", "אשר")
         "doc_create" -> Triple(Icons.Default.Description, "New Google Doc", "Approve & create")
         "doc_append" -> Triple(Icons.Default.Description, "Add to a Google Doc", "Approve & add")
@@ -631,6 +634,20 @@ private fun ActionCard(
             },
             dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel") } },
         )
+    } else if (confirming && a.kind == "browser_submit" && !mayHaveGone) {
+        // Sending a form can't be taken back: always asked again, naming the site and the button.
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text("Send this form on $host?") },
+            text = { Text("The assistant will press \"${a.field("submit")}\" once. Check the screenshot shows the right details.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirming = false
+                    onApprove(null)
+                }) { Text("Send") }
+            },
+            dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel") } },
+        )
     } else if (confirming) {
         AlertDialog(
             onDismissRequest = { confirming = false },
@@ -639,6 +656,8 @@ private fun ActionCard(
                 Text(
                     if (isMail) {
                         "This may already have been sent. Send it again?"
+                    } else if (a.kind == "browser_submit") {
+                        "This may already have been sent. Do it again?"
                     } else {
                         "This may already have been done in the calendar. Do it again?"
                     },
@@ -744,6 +763,17 @@ private fun ActionCard(
                     a.field("documentId").takeIf { it.isNotBlank() }?.let { Field("Link", "https://docs.google.com/document/d/$it/edit", links = true) }
                     Field("Adds at the end", a.field("text"))
                 }
+                "browser_submit" -> {
+                    Field("Site", host)
+                    Field("Page", a.field("pageTitle"))
+                    ShotRow(ShotSource("browser", a.field("jobId")), a.names("shots"))
+                    val filled = (a.payload["filled"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+                    if (filled.isNotEmpty()) {
+                        Text("Filled in", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        filled.forEach { Field(it["field"].text(), it["value"].text()) }
+                    }
+                    Field("Will press", "\"${a.field("submit")}\"")
+                }
                 "routine" -> {
                     // The card's own title already names it; the payload's is only a fallback.
                     if (a.title.isNullOrBlank()) Text(a.field("title"), style = contentDirection(MaterialTheme.typography.titleSmall), modifier = Modifier.fillMaxWidth())
@@ -793,6 +823,7 @@ private fun ActionCard(
                             when {
                                 isMail -> "This may already have been sent. Check Sent in Gmail before sending it again."
                                 isPurchase -> "It may already have been ordered. Check your orders on $host before trying again."
+                                a.kind == "browser_submit" -> "This may already have been sent. Check $host before trying again."
                                 else -> "This may already have been done. Check the calendar before trying again."
                             },
                         )
@@ -828,7 +859,7 @@ private fun ActionCard(
                                 code = ""
                                 onApprove(answer)
                             }
-                            isPurchase || mayHaveGone -> confirming = true
+                            isPurchase || a.kind == "browser_submit" || mayHaveGone -> confirming = true
                             else -> onApprove(null)
                         }
                     }) {

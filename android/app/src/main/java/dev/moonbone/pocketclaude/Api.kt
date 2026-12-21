@@ -463,10 +463,10 @@ class Api(context: Context) {
     /**
      * A screenshot the assistant's browser took while buying ([name] from the purchase action's
      * payload): PNG or JPEG bytes. The name goes in as one path segment, so it can't reach
-     * anything but that purchase's shots.
+     * anything but that job's shots. [dir] is "purchases" or "browser" (a form the assistant filled in).
      */
-    suspend fun purchaseShot(purchaseId: String, name: String): ByteArray = withContext(Dispatchers.IO) {
-        val target = url("/agent/purchases").newBuilder().addPathSegment(purchaseId).addPathSegment("shots").addPathSegment(name).build()
+    suspend fun agentShot(dir: String, id: String, name: String): ByteArray = withContext(Dispatchers.IO) {
+        val target = url("/agent/$dir").newBuilder().addPathSegment(id).addPathSegment("shots").addPathSegment(name).build()
         call(request(target).build()) { it.bytes() }
     }
 

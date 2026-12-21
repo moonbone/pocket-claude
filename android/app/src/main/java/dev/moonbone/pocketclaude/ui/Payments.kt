@@ -84,8 +84,8 @@ private fun PaymentCard(p: PurchaseRecord) {
             p.bill?.subject?.takeIf { it.isNotBlank() }?.let { Field("Bill", listOfNotNull(it, p.bill.invoice?.takeIf { i -> i.isNotBlank() }?.let { i -> "invoice $i" }).joinToString(", ")) }
             if (p.bill == null) p.request?.takeIf { it.isNotBlank() }?.let { Field("What", it) }
             (p.result?.message ?: p.error)?.takeIf { it.isNotBlank() }?.let { SelectionContainer { Text(it, style = contentDirection(MaterialTheme.typography.bodyMedium)) } }
-            ShotRow(p.id, p.orderShots, "Confirmation")
-            ShotRow(p.id, p.shots, "Before paying")
+            ShotRow(ShotSource("purchases", p.id), p.orderShots, "Confirmation")
+            ShotRow(ShotSource("purchases", p.id), p.shots, "Before paying")
         }
     }
 }
