@@ -7,6 +7,11 @@
 // shares, deletes or moves. Every name was checked against the connectors'
 // tool lists (2026-11-04).
 //
+// Writing to Docs and Drive here is immediate, with no approval card, unlike
+// the agent's doc_create/doc_append (agent-tools.js). The owner chose to keep
+// it so (2026-12-21), knowing the run also reads mail and the web and that a
+// document they already share reaches others.
+//
 // The hourly review and the inbox scan don't use this list: the review gets
 // web search only, the scan read-only Gmail (inbox.js, SCAN_TOOLS).
 
