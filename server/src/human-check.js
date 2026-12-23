@@ -28,10 +28,14 @@ const onSite = (url, site) => {
   return h === site || h.endsWith(`.${site}`);
 };
 
-// The tab a run worked in: the last tabId in its calls (the guard's log).
+// The tab a run worked in: the last tabId in its calls (the guard's log), or,
+// when it never named one (navigate makes its own tab), the one the extension
+// said it acted on ("Executed on tabId: N" in its answers).
 function tabOf(seen) {
   const ids = (seen?.calls || []).map((c) => c.input?.tabId).filter((n) => Number.isInteger(n));
-  return ids.length ? ids[ids.length - 1] : null;
+  if (ids.length) return ids[ids.length - 1];
+  const said = (seen?.responses || []).flatMap((r) => [...String(r.response || '').matchAll(/(?:Executed on tabId|Tab ID):\s*(\d+)/g)].map((m) => Number(m[1])));
+  return said.length ? said[said.length - 1] : null;
 }
 
 // → { error, code } when this purchase can't be helped by a person now.
