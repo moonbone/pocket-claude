@@ -361,7 +361,7 @@ async function prepare(id) {
     fields = { status: r.status, summary: r, shots, error: r.status === 'failed' ? r.message || 'ההכנה נכשלה.' : null, resumed: false };
     if (r.status === 'needs_human') {
       // The run's own tab is out of reach now: the server opens the page in one it keeps.
-      const opened = await humanCheck.begin(p, seen);
+      const opened = await humanCheck.begin(p, seen, logins()[p.host] || null);
       fields = opened.error
         ? { ...fields, status: 'failed', error: 'האתר ביקש בדיקת "לא רובוט", אבל לא הצלחתי לפתוח את הדף במחשב כדי שתפתור אותה.' }
         : { ...fields, human: { url: opened.url, since: Date.now(), actions: 0 } };
@@ -591,10 +591,11 @@ async function humanAct(id, act) {
 
 // The owner says it is solved: the tab closes (its cookies stay in Chrome) and a run carries on.
 function humanContinue(id) {
-  const w = waitingForHuman(id);
-  if (w.error) return w;
-  const p = w.p;
-  humanCheck.end(id);
+  // Carrying on needs no open tab: what the owner did is in Chrome's cookies,
+  // and a tab closed by a restart or the time limit doesn't block it.
+  const p = purchases.get(id);
+  if (busy) return { error: 'another purchase run is using the browser', code: 409 };
+  if (!p || p.status !== 'needs_human') return { error: 'this purchase is not waiting for a person', code: 409 };
   purchases.update(id, { status: 'preparing', resumed: true });
   for (const a of agent.actions.list()) {
     if (a.kind === 'purchase_human' && a.state === 'pending' && a.payload?.purchaseId === id) {

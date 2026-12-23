@@ -47,9 +47,39 @@ function pageOf(seen, site) {
   return [...went, ...said].reverse().find((u) => onSite(u, site)) || null;
 }
 
-// When the run stopped: open the page in a tab of the server's own, kept.
-// → { url } or { error }.
-async function begin(p, seen) {
+// The sign-in fields of a read_page answer: the password field, and the text
+// field just before it for the username. → { username, password } refs, either
+// may be missing. Lines look like: textbox "Password" [ref_7] type="password".
+function loginFields(tree) {
+  const fields = String(tree || '').split('\n')
+    .map((line) => ({ line, ref: (/\[(ref_\d+)\]/.exec(line) || [])[1] }))
+    .filter((f) => f.ref && /^\s*(textbox|searchbox|input|combobox)\b/i.test(f.line));
+  const at = fields.findIndex((f) => /type="?password|"[^"]*(password|סיסמ)[^"]*"/i.test(f.line));
+  if (at < 0) return {};
+  const before = fields.slice(0, at).reverse();
+  const user = before.find((f) => /type="?(email|text)|"[^"]*(user|e-?mail|mail|login|שם משתמש|משתמש|דוא"?ל|אימייל|מייל)[^"]*"/i.test(f.line)) || before[0];
+  return { password: fields[at].ref, username: user?.ref };
+}
+
+// Fills the shop login the owner saved into the page's sign-in form, so they
+// only have the check to pass. Best effort: the buttons on the check screen
+// type it too. The values go to the page only, never into the log.
+async function fillLogin(call, tabId, login) {
+  if (!login?.username && !login?.password) return 0;
+  const page = await call('read_page', { tabId, filter: 'interactive' });
+  const refs = loginFields(page.text);
+  let filled = 0;
+  for (const name of ['username', 'password']) {
+    if (!refs[name] || !login[name]) continue;
+    const out = await call('form_input', { ref: refs[name], value: login[name], tabId });
+    if (!out.isError) filled += 1;
+  }
+  return filled;
+}
+
+// When the run stopped: open the page in a tab of the server's own, kept, and
+// fill in the saved login if the page asks for one. → { url } or { error }.
+async function begin(p, seen, login = null) {
   const url = pageOf(seen, p.host) || `https://${p.host}/`;
   try {
     end(p.id);
@@ -65,6 +95,8 @@ async function begin(p, seen) {
       return { error: 'no tab' };
     }
     await bridge.call('navigate', { url, tabId });
+    const filled = await fillLogin(bridge.call, tabId, login).catch((err) => { log.error('human check: filling the login failed', err); return 0; });
+    if (filled) log.info(`human check filled the login purchase=${p.id} fields=${filled}`);
     const timer = setTimeout(() => end(p.id), MAX_AGE_MS);
     open.set(p.id, { ...bridge, tabId, timer });
     log.info(`human check opened purchase=${p.id} tab=${tabId}`);
@@ -177,4 +209,4 @@ async function act(p, act = {}, login = null) {
   }
 }
 
-module.exports = { begin, end, problem, screen, act, pageOf, MAX_AGE_MS };
+module.exports = { begin, end, problem, screen, act, pageOf, loginFields, MAX_AGE_MS };

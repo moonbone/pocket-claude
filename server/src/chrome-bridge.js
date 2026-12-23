@@ -33,7 +33,7 @@ function imageSize(buf) {
 // A bridge that stays open: → { call, close }. Each connection to the
 // extension has its own tab group and sees only the tabs it made, so a tab
 // that must stay usable (a human check) needs its connection kept.
-async function openChrome({ timeout = 60000 } = {}) {
+async function openChrome({ timeout = 60000, tabGroup = null } = {}) {
   let close;
   let ready;
   const done = new Promise((resolve) => { close = resolve; });
@@ -48,7 +48,10 @@ async function openChrome({ timeout = 60000 } = {}) {
 
 // Runs `work(call)` with a bridge to Chrome; `call(tool, args)` →
 // { text, images: [{ mimeType, buffer }], isError }.
-async function withChrome(work, { timeout = 60000 } = {}) {
+// `tabGroup` ("chat:" and a lowercase UUID, see tabGroupKey): connections with
+// the same key share one tab group, so a browser run's tab stays reachable
+// after the run (browser.js passes it the same way).
+async function withChrome(work, { timeout = 60000, tabGroup = null } = {}) {
   // No model is behind this bridge: the server makes every call, and its
   // callers keep the tab on one site (human-check.js checkTab). Without this
   // mode every new connection asks for the site again in a Chrome window on
@@ -56,7 +59,7 @@ async function withChrome(work, { timeout = 60000 } = {}) {
   // (2026-12-23); the browser runs skip it too (browser.js, dontAsk).
   const child = spawn(CLAUDE, ['--claude-in-chrome-mcp'], {
     stdio: ['pipe', 'pipe', 'pipe'],
-    env: { HOME: process.env.HOME, PATH: process.env.PATH, LANG: 'en_US.UTF-8', CLAUDE_CHROME_PERMISSION_MODE: 'skip_all_permission_checks' },
+    env: { HOME: process.env.HOME, PATH: process.env.PATH, LANG: 'en_US.UTF-8', CLAUDE_CHROME_PERMISSION_MODE: 'skip_all_permission_checks', ...(tabGroup && { CLAUDE_CHROME_TAB_GROUP_KEY: tabGroup }) },
   });
   const waiting = new Map();
   let buffer = '';
@@ -109,4 +112,6 @@ async function withChrome(work, { timeout = 60000 } = {}) {
   }
 }
 
-module.exports = { withChrome, openChrome, imageSize };
+const tabGroupKey = () => `chat:${require('crypto').randomUUID().toLowerCase()}`;
+
+module.exports = { withChrome, openChrome, imageSize, tabGroupKey };
