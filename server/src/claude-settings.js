@@ -9,7 +9,10 @@ const { DATA_DIR } = require('./jobs');
 // PC_MODEL, when set, is the model of a kind not in the list.
 
 const FILE = path.join(DATA_DIR, 'claude-settings.json');
-const MODELS = ['opus', 'sonnet', 'haiku'];
+// The families follow the newest version; a pinned version stays put. Opus 5.5
+// is here because the newer Opus refused to type the card in a purchase the
+// owner had approved (2026-12-23), which Opus 5.5 did.
+const MODELS = ['opus', 'sonnet', 'haiku', 'claude-opus-5-5'];
 const EFFORTS = ['low', 'medium', 'high'];
 
 // kind (as runClaude is called with it) → what the app shows, and the model
