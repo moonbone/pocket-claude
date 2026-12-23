@@ -292,7 +292,7 @@ fun AgentScreen(onOpenTask: (String) -> Unit) {
         val body = AgentUi.edits["${a.id}/body"]?.takeIf { (a.kind == "email" || a.kind == "email_reply") && it != a.field("body") }
         // The owner went through the "may already have been sent" dialog for this one.
         val confirmRetry = (a.state == "failed" && a.needsCheck).takeIf { it }
-        val edit = ApproveEdit(subject, body, confirmRetry, username = answer?.username, password = answer?.password, code = answer?.code)
+        val edit = ApproveEdit(subject, body, confirmRetry, username = answer?.username, password = answer?.password, code = answer?.code, onePasswordLink = answer?.onePasswordLink)
         scope.launch {
             try {
                 AgentUi.tracked[a.id] = api.approveAgentAction(a.id, edit)
@@ -589,6 +589,7 @@ private fun ActionCard(
     // A shop's sign-in or code: only in this card's memory, and cleared once sent.
     var username by remember(a.id) { mutableStateOf("") }
     var password by remember(a.id) { mutableStateOf("") }
+    var opLink by remember(a.id) { mutableStateOf("") }
     var code by remember(a.id) { mutableStateOf("") }
     val (icon, kindLabel, normalLabel) = when (a.kind) {
         "email" -> Triple(Icons.Default.Mail, "New email", "Approve & send")
@@ -741,7 +742,7 @@ private fun ActionCard(
                 }
                 "purchase" -> PurchaseDetails(a)
                 "purchase_login" -> if (a.approvable) {
-                    PurchaseLoginFields(host, username, password, editable, { username = it }, { password = it })
+                    PurchaseLoginFields(host, username, password, opLink, editable, { username = it }, { password = it }, { opLink = it })
                 } else {
                     Text("Sign in to $host so the assistant can continue", style = MaterialTheme.typography.titleSmall)
                 }
@@ -835,7 +836,7 @@ private fun ActionCard(
                 // Only a tap on this button sends: no swipe, and nothing while a request is out.
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
                     val ready = when (a.kind) {
-                        "purchase_login" -> username.isNotBlank() && password.isNotEmpty()
+                        "purchase_login" -> (username.isNotBlank() && password.isNotEmpty()) || opLink.trim().startsWith("https://share.1password.")
                         "purchase_code" -> code.isNotBlank()
                         else -> true
                     }
@@ -849,9 +850,12 @@ private fun ActionCard(
                     } else Button(enabled = !busy && ready, onClick = {
                         when {
                             a.kind == "purchase_login" -> {
-                                val answer = ApproveEdit(username = username.trim(), password = password)
+                                // A link is used when given; then the fields aren't sent at all.
+                                val link = opLink.trim().takeIf { it.startsWith("https://share.1password.") }
+                                val answer = if (link != null) ApproveEdit(onePasswordLink = link) else ApproveEdit(username = username.trim(), password = password)
                                 username = ""
                                 password = ""
+                                opLink = ""
                                 onApprove(answer)
                             }
                             a.kind == "purchase_code" -> {

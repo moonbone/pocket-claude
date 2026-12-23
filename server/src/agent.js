@@ -887,6 +887,14 @@ function requestCycle(kind) {
 
 // `via` and `quickPart` for a spoken request (voice.js); see addFeed.
 function postMessage(text, { via = null, quickPart = null } = {}) {
+  // A 1Password share link carries a password: it goes to the shop's login
+  // (purchases.js) and is never kept in the feed or shown to a run.
+  const opLink = require('./onepassword').linkIn(text);
+  if (opLink) {
+    text = text.replace(opLink, '[קישור 1Password: הוסר מהשיחה ונשלח להתחברות לאתר]');
+    const used = require('./purchases').loginLinkFromMessage(opLink);
+    if (!used) text += '\n(אין קנייה שמחכה להתחברות, אז הקישור לא נשמר.)';
+  }
   const item = addFeed({ kind: 'owner', text, via, quickPart });
   log.info(`agent message seq=${item.seq}`, `chars=${text.length}`, ...(via ? [`via=${via}`] : []));
   return { item: publicFeed(item), run: publicRun(requestCycle('message')) };

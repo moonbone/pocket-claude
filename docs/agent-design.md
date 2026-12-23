@@ -176,6 +176,12 @@ shots }`; screenshots at `GET /agent/browser/:jobId/shots/:name`. Approving unlo
 browser and a run clicks the named button once (the guard allows one click). The browser
 closes after 45 minutes, on dismiss, after sending, and on a restart.
 
+**Shop logins from 1Password.** The `purchase_login` card takes a username and password or
+`{ onePasswordLink }`, a 1Password share link; the server opens it in its own empty browser
+(`onepassword.js`, no model), reads the username and password, checks the item's website is the
+shop's, and saves them like typed ones. A share link in a message to the agent is cut out of the
+message before it is stored and goes to the login that waits (or the latest purchase).
+
 **Routines.** When the owner asks for something once at a set time, on a schedule
 (daily, or on given weekdays at a time), or now with a tool the agent doesn't hold, the
 planner adds a routine (`agent-routines.js`). It never runs before the owner approves

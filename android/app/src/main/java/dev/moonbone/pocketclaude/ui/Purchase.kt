@@ -183,9 +183,11 @@ internal fun PurchaseLoginFields(
     host: String,
     username: String,
     password: String,
+    opLink: String,
     enabled: Boolean,
     onUsername: (String) -> Unit,
     onPassword: (String) -> Unit,
+    onOpLink: (String) -> Unit,
 ) {
     var shown by remember { mutableStateOf(false) }
     Text("Sign in to $host so the assistant can continue", style = MaterialTheme.typography.titleSmall)
@@ -211,6 +213,16 @@ internal fun PurchaseLoginFields(
                 Icon(if (shown) Icons.Default.VisibilityOff else Icons.Default.Visibility, if (shown) "Hide the password" else "Show the password")
             }
         },
+        modifier = Modifier.fillMaxWidth(),
+    )
+    // Or a 1Password share link: the computer opens it and reads the two fields itself.
+    OutlinedTextField(
+        value = opLink,
+        onValueChange = onOpLink,
+        label = { Text("Or a 1Password share link") },
+        enabled = enabled,
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
         modifier = Modifier.fillMaxWidth(),
     )
     Text(

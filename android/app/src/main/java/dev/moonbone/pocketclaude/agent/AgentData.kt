@@ -153,9 +153,11 @@ data class ApproveEdit(
     val username: String? = null,
     val password: String? = null,
     val code: String? = null,
+    /** A 1Password share link instead of the two above: the server reads the login from it. */
+    val onePasswordLink: String? = null,
 ) {
     // A data class prints its fields: keep the secrets out of any string made of it.
-    override fun toString() = "ApproveEdit(subject=$subject, confirmRetry=$confirmRetry, credentials=${username != null}, code=${code != null})"
+    override fun toString() = "ApproveEdit(subject=$subject, confirmRetry=$confirmRetry, credentials=${username != null || onePasswordLink != null}, code=${code != null})"
 }
 
 @Serializable

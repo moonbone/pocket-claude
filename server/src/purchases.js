@@ -468,6 +468,12 @@ function approve(action, body) {
   if (!p) return { error: 'the purchase is gone', code: 404 };
   if (busy) return { error: 'another purchase run is going on', code: 409 };
 
+  if (action.kind === 'purchase_login' && body?.onePasswordLink) {
+    if (!require('./onepassword').isLink(body.onePasswordLink)) return { error: 'not a 1Password share link', code: 400 };
+    const running = agent.actions.update(action.id, { state: 'running', error: null });
+    loginFromLink(p, String(body.onePasswordLink).trim(), action.id);
+    return { action: running };
+  }
   if (action.kind === 'purchase_login') {
     const username = typeof body?.username === 'string' ? body.username.trim().slice(0, 200) : '';
     const password = typeof body?.password === 'string' ? body.password.slice(0, 200) : '';
@@ -492,6 +498,61 @@ function approve(action, body) {
   const running = agent.actions.update(action.id, { state: 'running', error: null, needsCheck: false });
   order(p.id, running);
   return { action: running };
+}
+
+// The item's site must be the shop's: a login for one site is never typed into another.
+const sameSite = (website, host) => {
+  if (!website) return true;
+  let h;
+  try {
+    h = new URL(/^https?:\/\//.test(website) ? website : `https://${website}`).hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    return false;
+  }
+  return h === host || h.endsWith(`.${host}`) || host.endsWith(`.${h}`);
+};
+
+// A login from a 1Password share link (onepassword.js), for the card or a message to the agent.
+async function loginFromLink(p, link, actionId) {
+  const r = await require('./onepassword').readLogin(link);
+  const fail = (error) => {
+    if (actionId) agent.actions.update(actionId, { state: 'failed', error });
+    else agent.addFeed({ kind: 'note', title: `התחברות ל-${p.host}`, text: error, taskId: p.taskId, notify: true });
+    log.info(`purchase login from 1password failed host=${p.host}`);
+    return false;
+  };
+  if (r.error) return fail(r.error);
+  if (!sameSite(r.website, p.host)) return fail(`הפריט בקישור שייך לאתר ${r.website}, לא ל-${p.host}, אז לא השתמשתי בו.`);
+  setLogin(p.host, r.username, r.password);
+  log.info(`purchase login saved host=${p.host} from=1password`);
+  if (actionId) agent.actions.update(actionId, { state: 'done', result: 'פרטי ההתחברות נקראו מ-1Password ונשמרו. ממשיך להכין את הקנייה.', error: null });
+  else agent.addFeed({ kind: 'note', title: `התחברות ל-${p.host}`, text: 'קראתי את פרטי ההתחברות מהקישור של 1Password ושמרתי אותם במחשב. ממשיך להכין את הקנייה.', taskId: p.taskId });
+  if (['needs_login', 'ready', 'failed'].includes(purchases.get(p.id)?.status) && !busy) {
+    purchases.update(p.id, { status: 'preparing' });
+    prepare(p.id);
+  }
+  return true;
+}
+
+// A 1Password link the owner sent the agent: used for the shop whose login is
+// waiting (or the one in the link, among the latest purchases), never stored.
+function loginLinkFromMessage(link) {
+  const waiting = agent.actions.list().find((a) => a.kind === 'purchase_login' && a.state === 'pending');
+  if (waiting) {
+    const p = purchases.get(waiting.payload?.purchaseId);
+    if (p) {
+      agent.actions.update(waiting.id, { state: 'running', error: null });
+      loginFromLink(p, link, waiting.id);
+      return 'login';
+    }
+  }
+  const recent = purchases.list().filter((p) => !p.bill && ['ready', 'failed', 'needs_human', 'needs_login'].includes(p.status))
+    .sort((a, b) => String(b.created || '').localeCompare(String(a.created || '')))[0];
+  if (recent) {
+    loginFromLink(recent, link, null);
+    return 'recent';
+  }
+  return null;
 }
 
 function dismiss(action) {
@@ -547,4 +608,4 @@ function history() {
     .map(publicPurchase);
 }
 
-module.exports = { start, approve, dismiss, humanScreen, humanAct, humanContinue, shotPath, history, knownHosts, cardReady, hasThread, publicPurchase, purchases, HOST };
+module.exports = { loginLinkFromMessage, start, approve, dismiss, humanScreen, humanAct, humanContinue, shotPath, history, knownHosts, cardReady, hasThread, publicPurchase, purchases, HOST };
