@@ -30,6 +30,22 @@ function imageSize(buf) {
   return null;
 }
 
+// A bridge that stays open: → { call, close }. Each connection to the
+// extension has its own tab group and sees only the tabs it made, so a tab
+// that must stay usable (a human check) needs its connection kept.
+async function openChrome({ timeout = 60000 } = {}) {
+  let close;
+  let ready;
+  const done = new Promise((resolve) => { close = resolve; });
+  const opened = new Promise((resolve, reject) => { ready = { resolve, reject }; });
+  withChrome((call) => {
+    ready.resolve(call);
+    return done;
+  }, { timeout }).catch((err) => ready.reject(err));
+  const call = await opened;
+  return { call, close: () => close() };
+}
+
 // Runs `work(call)` with a bridge to Chrome; `call(tool, args)` →
 // { text, images: [{ mimeType, buffer }], isError }.
 async function withChrome(work, { timeout = 60000 } = {}) {
@@ -88,4 +104,4 @@ async function withChrome(work, { timeout = 60000 } = {}) {
   }
 }
 
-module.exports = { withChrome, imageSize };
+module.exports = { withChrome, openChrome, imageSize };

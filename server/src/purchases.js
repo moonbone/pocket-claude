@@ -334,11 +334,13 @@ function start({ host, request, by, taskId = null, url = null, bill = null }) {
   return { purchase: publicPurchase(p) };
 }
 
-// After the owner passed a human check: the same tab, from where the page is now.
-const resumeNote = (tabId) => [
-  `THIS CONTINUES AN EARLIER RUN. Your tab is already open: tabId ${tabId}. Do not open a new tab. The owner has just`,
-  'passed the "not a robot" check on this page themselves. Take a screenshot to see where the page is, then',
-  'carry on from there with the steps below (do not start over unless the page went back to the start).',
+// After the owner passed a human check, in a tab of the server's own
+// (human-check.js): what they did there (the check, signing in) is in Chrome's
+// cookies, so a new tab carries on from it.
+const resumeNote = () => [
+  'THIS CONTINUES AN EARLIER RUN, which stopped at a "not a robot" check. The owner has since passed it',
+  'themselves in another tab, and may have signed in there. Open a new tab, go to the shop, check',
+  'whether you are signed in (do not sign in again if you are), and carry on with the steps below.',
   '',
 ].join('\n');
 
@@ -349,19 +351,20 @@ async function prepare(id) {
   let fields;
   let seen = null;
   try {
-    const prompt = (p.resumeTab ? resumeNote(p.resumeTab) : '') + preparePrompt(p, secrets);
+    const prompt = (p.resumed ? resumeNote() : '') + preparePrompt(p, secrets);
     const run = await runBrowser({ prompt, hosts: [p.host], secrets, timeout: 900000 });
     seen = run.guard;
     const r = parsePrepared(run.text);
     const refused = seen.calls.filter((c) => !c.allowed);
     if (refused.length) log.error(`purchase id=${id} prepare: ${refused.length} calls refused:`, refused.map((c) => c.reason).join('; '));
     const shots = keepShots(p, seen, 'cart');
-    fields = { status: r.status, summary: r, shots, error: r.status === 'failed' ? r.message || 'ההכנה נכשלה.' : null, resumeTab: null };
+    fields = { status: r.status, summary: r, shots, error: r.status === 'failed' ? r.message || 'ההכנה נכשלה.' : null, resumed: false };
     if (r.status === 'needs_human') {
-      const tabId = humanCheck.tabOf(seen) || p.resumeTab || null;
-      fields = tabId
-        ? { ...fields, human: { tabId, since: Date.now(), actions: 0 } }
-        : { ...fields, status: 'failed', error: 'האתר ביקש בדיקת "לא רובוט", אבל לא נשארה לשונית פתוחה שאפשר לעזור בה.' };
+      // The run's own tab is out of reach now: the server opens the page in one it keeps.
+      const opened = await humanCheck.begin(p, seen);
+      fields = opened.error
+        ? { ...fields, status: 'failed', error: 'האתר ביקש בדיקת "לא רובוט", אבל לא הצלחתי לפתוח את הדף במחשב כדי שתפתור אותה.' }
+        : { ...fields, human: { url: opened.url, since: Date.now(), actions: 0 } };
     }
     if (r.status === 'ready' && !shots.length) fields = { status: 'failed', summary: r, shots, error: 'לא צולם מסך של העגלה, אז אין מה להראות לאישור.' };
   } catch (err) {
@@ -559,7 +562,7 @@ function dismiss(action) {
   const p = purchases.get(action.payload?.purchaseId);
   if (p && ['ready', 'needs_login', 'needs_code', 'needs_human', 'failed'].includes(p.status)) {
     purchases.update(p.id, { status: 'dismissed' });
-    if (p.human) humanCheck.closeTab(p);
+    if (p.human) humanCheck.end(p.id);
   }
 }
 
@@ -581,24 +584,27 @@ async function humanScreen(id) {
 async function humanAct(id, act) {
   const w = waitingForHuman(id);
   if (w.error) return w;
-  const out = await humanCheck.act(w.p, act);
+  const out = await humanCheck.act(w.p, act, logins()[w.p.host] || null);
   if (out.ok) purchases.update(id, { human: { ...w.p.human, actions: (w.p.human.actions || 0) + out.actions } });
   return out;
 }
 
-// The owner says it is solved: the run continues in the same tab.
+// The owner says it is solved: the tab closes (its cookies stay in Chrome) and a run carries on.
 function humanContinue(id) {
   const w = waitingForHuman(id);
   if (w.error) return w;
   const p = w.p;
-  purchases.update(id, { status: 'preparing', resumeTab: p.human.tabId });
+  humanCheck.end(id);
+  purchases.update(id, { status: 'preparing', resumed: true });
   for (const a of agent.actions.list()) {
     if (a.kind === 'purchase_human' && a.state === 'pending' && a.payload?.purchaseId === id) {
       agent.actions.update(a.id, { state: 'done', result: 'ממשיך אחרי הבדיקה.', error: null });
     }
   }
   log.info(`purchase human check passed id=${id}`);
-  prepare(id);
+  // The bridge to Chrome is let go first: the run needs the extension itself.
+  busy = true;
+  humanCheck.end(id).then(() => new Promise((r) => setTimeout(r, 1500))).then(() => prepare(id));
   return { ok: true };
 }
 

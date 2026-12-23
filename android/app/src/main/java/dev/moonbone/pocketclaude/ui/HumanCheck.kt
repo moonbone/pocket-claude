@@ -105,12 +105,12 @@ internal fun HumanCheckScreen(purchaseId: String, host: String, onClose: () -> U
     }
 
     /** One request to the page, then a fresh look once it has had time to react. */
-    fun act(clicks: List<Tap> = emptyList(), scroll: String? = null, text: String? = null, key: String? = null) {
+    fun act(clicks: List<Tap> = emptyList(), scroll: String? = null, text: String? = null, key: String? = null, secret: String? = null) {
         if (working) return
         working = true
         scope.launch {
             try {
-                api.humanAct(purchaseId, clicks.map { it.x to it.y }, scroll, text, key)
+                api.humanAct(purchaseId, clicks.map { it.x to it.y }, scroll, text, key, secret)
                 taps.clear()
                 error = null
                 delay(1500)
@@ -204,6 +204,11 @@ internal fun HumanCheckScreen(purchaseId: String, host: String, onClose: () -> U
                             OutlinedButton(enabled = !working, onClick = { act(scroll = "down") }) { Icon(Icons.Default.ArrowDownward, "Scroll down") }
                             OutlinedButton(enabled = !working, onClick = { typing = true }) { Text("Type…") }
                             OutlinedButton(enabled = !working, onClick = { act(key = "Enter") }) { Text("Enter") }
+                        }
+                        // Types the login saved for this shop into the field tapped first; the value stays on the server.
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedButton(enabled = !working, onClick = { act(clicks = taps.toList(), secret = "username") }) { Text("Insert username") }
+                            OutlinedButton(enabled = !working, onClick = { act(clicks = taps.toList(), secret = "password") }) { Text("Insert password") }
                         }
                     }
                 }

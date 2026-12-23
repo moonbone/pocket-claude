@@ -484,8 +484,8 @@ class Api(context: Context) {
         bytes to (bounds.outWidth to bounds.outHeight)
     }
 
-    /** Taps (normalized 0..1 over the shot), then a scroll, then text, then a key, in that order; null parts are left out. */
-    suspend fun humanAct(purchaseId: String, clicks: List<Pair<Float, Float>> = emptyList(), scroll: String? = null, text: String? = null, key: String? = null) {
+    /** Taps (normalized 0..1 over the shot), then a scroll, then text, then the saved username or password (`secret`), then a key, in that order; null parts are left out. */
+    suspend fun humanAct(purchaseId: String, clicks: List<Pair<Float, Float>> = emptyList(), scroll: String? = null, text: String? = null, key: String? = null, secret: String? = null) {
         val body = kotlinx.serialization.json.buildJsonObject {
             put("clicks", kotlinx.serialization.json.JsonArray(clicks.map { (x, y) ->
                 kotlinx.serialization.json.buildJsonObject {
@@ -496,6 +496,7 @@ class Api(context: Context) {
             scroll?.let { put("scroll", kotlinx.serialization.json.JsonPrimitive(it)) }
             text?.let { put("text", kotlinx.serialization.json.JsonPrimitive(it)) }
             key?.let { put("key", kotlinx.serialization.json.JsonPrimitive(it)) }
+            secret?.let { put("secret", kotlinx.serialization.json.JsonPrimitive(it)) }
         }.toString()
         post("/agent/purchases/$purchaseId/human/act", body)
     }

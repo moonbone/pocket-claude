@@ -1,20 +1,30 @@
-const { withChrome, imageSize } = require('./chrome-bridge');
+const { openChrome, imageSize } = require('./chrome-bridge');
 const log = require('./logger');
 
 // A "not a robot" check (reCAPTCHA and the like) on a page the browser run met
 // is for a person to pass, and nothing here passes it for them. The run stops
-// and leaves its tab open (purchases.js, status needs_human); the app shows the
-// tab's screenshot, the owner taps on it, and those taps are sent to that tab,
-// straight to Chrome (chrome-bridge.js), until they say it's solved.
+// (purchases.js, status needs_human); the server opens that page in a tab of
+// its own in the owner's Chrome and keeps it open; the app shows the tab's
+// screenshot, the owner taps on it, and the taps are sent to that tab
+// (chrome-bridge.js, no model), until they say it's solved.
+//
+// Its own tab, because each connection to the Chrome extension sees only the
+// tabs it opened: the run's tab is out of reach once the run ends. What is
+// done in this tab (passing the check, signing in) carries over in Chrome's
+// cookies, and the run that continues opens a new tab, signed in.
 //
 // Only that one tab, only while its address is on the purchase's own site, for
-// a limited time and number of actions, and only taps, scrolling, a short text
-// and Enter/Tab/Backspace: not a general remote control of the browser. Nothing
-// is stored: the screenshots are sent to the app and forgotten.
+// a limited time and number of actions, and only taps, scrolling, a short text,
+// Enter/Tab/Backspace, and typing the shop login the owner saved (its value
+// never leaves the server). Nothing is stored: screenshots go to the app only.
 
 const MAX_AGE_MS = 30 * 60000;
 const MAX_ACTIONS = 120;
 const KEYS = new Set(['Enter', 'Tab', 'Backspace']);
+
+// purchaseId → { call, close, tabId, timer }: the open bridge. Lost on a
+// restart, which ends the check.
+const open = new Map();
 
 const hostOf = (url) => {
   try {
@@ -28,41 +38,71 @@ const onSite = (url, site) => {
   return h === site || h.endsWith(`.${site}`);
 };
 
-// The tab a run worked in: the last tabId in its calls (the guard's log), or,
-// when it never named one (navigate makes its own tab), the one the extension
-// said it acted on ("Executed on tabId: N" in its answers).
-function tabOf(seen) {
-  const ids = (seen?.calls || []).map((c) => c.input?.tabId).filter((n) => Number.isInteger(n));
-  if (ids.length) return ids[ids.length - 1];
-  const said = (seen?.responses || []).flatMap((r) => [...String(r.response || '').matchAll(/(?:Executed on tabId|Tab ID):\s*(\d+)/g)].map((m) => Number(m[1])));
-  return said.length ? said[said.length - 1] : null;
+// The page the run stopped on: the address the extension last reported for
+// the tab it worked in, or the last address it navigated to.
+function pageOf(seen, site) {
+  const said = (seen?.responses || []).flatMap((r) => [...String(r.response || '').matchAll(/(?:\("|"url":\s*")(https?:\/\/[^"\s]+)"/g)].map((m) => m[1]));
+  const went = (seen?.calls || []).filter((c) => c.allowed && typeof c.input?.url === 'string').map((c) => c.input.url);
+  return [...went, ...said].reverse().find((u) => onSite(u, site)) || null;
+}
+
+// When the run stopped: open the page in a tab of the server's own, kept.
+// → { url } or { error }.
+async function begin(p, seen) {
+  const url = pageOf(seen, p.host) || `https://${p.host}/`;
+  try {
+    end(p.id);
+    const bridge = await openChrome();
+    const ctx = await bridge.call('tabs_context_mcp', { createIfEmpty: true });
+    let tabId = Number((/"tabId":\s*(\d+)/.exec(ctx.text) || [])[1]);
+    if (!tabId) {
+      const made = await bridge.call('tabs_create_mcp', {});
+      tabId = Number((/Tab ID: (\d+)/.exec(made.text) || [])[1]);
+    }
+    if (!tabId) {
+      bridge.close();
+      return { error: 'no tab' };
+    }
+    await bridge.call('navigate', { url, tabId });
+    const timer = setTimeout(() => end(p.id), MAX_AGE_MS);
+    open.set(p.id, { ...bridge, tabId, timer });
+    log.info(`human check opened purchase=${p.id} tab=${tabId}`);
+    return { url, tabId };
+  } catch (err) {
+    log.error('human check: opening the page failed', err);
+    return { error: 'Chrome on the computer did not answer' };
+  }
+}
+
+// Closes the tab and the bridge (best effort).
+function end(id) {
+  const b = open.get(id);
+  if (!b) return Promise.resolve();
+  open.delete(id);
+  clearTimeout(b.timer);
+  return b.call('tabs_close_mcp', { tabId: b.tabId }).catch(() => {}).finally(() => b.close());
 }
 
 // → { error, code } when this purchase can't be helped by a person now.
 function problem(p) {
-  if (!p || p.status !== 'needs_human' || !p.human?.tabId) return { error: 'this purchase is not waiting for a person', code: 409 };
+  if (!p || p.status !== 'needs_human' || !p.human) return { error: 'this purchase is not waiting for a person', code: 409 };
+  if (!open.has(p.id)) return { error: 'the page is no longer open (the server restarted or it waited too long): ask for the purchase again', code: 409 };
   if (Date.now() - p.human.since > MAX_AGE_MS) return { error: 'the check waited too long: ask for the payment again', code: 409 };
   if ((p.human.actions || 0) >= MAX_ACTIONS) return { error: 'too many taps for one check', code: 409 };
   return null;
 }
 
-// The tab must still exist and be on the purchase's site.
-async function checkTab(call, p) {
-  const ctx = await call('tabs_context_mcp', {});
-  let tabs = [];
-  try {
-    tabs = JSON.parse(ctx.text.slice(0, ctx.text.indexOf('\n\n') > 0 ? ctx.text.indexOf('\n\n') : undefined)).availableTabs || [];
-  } catch {
-    tabs = [];
-  }
-  const tab = tabs.find((t) => t.tabId === p.human.tabId);
-  if (!tab) return { error: 'the browser tab is gone', code: 409 };
-  if (!onSite(tab.url, p.host)) return { error: `the tab left ${p.host}`, code: 409 };
+// The tab must still be there and on the purchase's site.
+async function checkTab(b, p) {
+  const ctx = await b.call('tabs_context_mcp', {});
+  const at = new RegExp(`"tabId":\\s*${b.tabId},[^}]*?"url":\\s*"([^"]+)"`).exec(ctx.text) || new RegExp(`tabId ${b.tabId}: .*?\\("?(https?://[^")\\s]+)`).exec(ctx.text);
+  if (!at) return { error: 'the browser tab is gone', code: 409 };
+  if (!onSite(at[1], p.host)) return { error: `the tab left ${p.host}`, code: 409 };
   return null;
 }
 
-async function shot(call, p) {
-  const out = await call('computer', { action: 'screenshot', tabId: p.human.tabId });
+async function shot(b) {
+  const out = await b.call('computer', { action: 'screenshot', tabId: b.tabId });
   const image = out.images[0];
   if (!image) return { error: 'no screenshot came back', code: 502 };
   const size = imageSize(image.buffer);
@@ -73,17 +113,19 @@ async function shot(call, p) {
 async function screen(p) {
   const bad = problem(p);
   if (bad) return bad;
+  const b = open.get(p.id);
   try {
-    return await withChrome(async (call) => (await checkTab(call, p)) || shot(call, p));
+    return (await checkTab(b, p)) || (await shot(b));
   } catch (err) {
     log.error('human check screen failed', err);
     return { error: 'Chrome on the computer did not answer', code: 502 };
   }
 }
 
-// `act`: { clicks: [{x, y} in 0..1], scroll: 'up'|'down', text, key }, in that order.
-// → { ok: true, actions } or { error, code }.
-async function act(p, act = {}) {
+// `act`: { clicks: [{x, y} in 0..1], scroll: 'up'|'down', text, key, secret:
+// 'username'|'password' }, in that order. `login` is the shop login the owner
+// saved, for `secret`. → { ok: true, actions } or { error, code }.
+async function act(p, act = {}, login = null) {
   const bad = problem(p);
   if (bad) return bad;
   const clicks = (Array.isArray(act.clicks) ? act.clicks : []).slice(0, 12)
@@ -91,53 +133,47 @@ async function act(p, act = {}) {
   const text = typeof act.text === 'string' ? act.text.slice(0, 64) : '';
   const key = act.key && KEYS.has(act.key) ? act.key : null;
   if (act.key && !key) return { error: 'key is Enter, Tab or Backspace', code: 400 };
-  if (!clicks.length && !act.scroll && !text && !key) return { error: 'nothing to do', code: 400 };
+  const secret = ['username', 'password'].includes(act.secret) ? act.secret : null;
+  if (act.secret && !secret) return { error: 'secret is username or password', code: 400 };
+  if (secret && !login?.[secret]) return { error: `no saved ${secret} for ${p.host}`, code: 409 };
+  if (!clicks.length && !act.scroll && !text && !key && !secret) return { error: 'nothing to do', code: 400 };
+  const b = open.get(p.id);
+  const tabId = b.tabId;
   try {
-    return await withChrome(async (call) => {
-      const wrong = await checkTab(call, p);
-      if (wrong) return wrong;
-      const tabId = p.human.tabId;
-      const first = await shot(call, p);
-      if (first.error) return first;
-      const { width, height } = first;
-      if (!width || !height) return { error: 'could not tell the screenshot size', code: 502 };
-      let done = 0;
-      for (const c of clicks) {
-        await call('computer', { action: 'left_click', coordinate: [Math.round(c.x * width), Math.round(c.y * height)], tabId });
-        done += 1;
-        await new Promise((r) => setTimeout(r, 400));
-      }
-      if (act.scroll === 'up' || act.scroll === 'down') {
-        await call('computer', { action: 'scroll', coordinate: [Math.round(width / 2), Math.round(height / 2)], scroll_direction: act.scroll, scroll_amount: 5, tabId });
-        done += 1;
-      }
-      if (text) {
-        await call('computer', { action: 'type', text, tabId });
-        done += 1;
-      }
-      if (key) {
-        await call('computer', { action: 'key', text: key, tabId });
-        done += 1;
-      }
-      // The page may have gone elsewhere: nothing more is done until the owner sees it.
-      return { ok: true, actions: done };
-    });
+    const wrong = await checkTab(b, p);
+    if (wrong) return wrong;
+    const first = await shot(b);
+    if (first.error) return first;
+    const { width, height } = first;
+    if (!width || !height) return { error: 'could not tell the screenshot size', code: 502 };
+    let done = 0;
+    for (const c of clicks) {
+      await b.call('computer', { action: 'left_click', coordinate: [Math.round(c.x * width), Math.round(c.y * height)], tabId });
+      done += 1;
+      await new Promise((r) => setTimeout(r, 400));
+    }
+    if (act.scroll === 'up' || act.scroll === 'down') {
+      await b.call('computer', { action: 'scroll', coordinate: [Math.round(width / 2), Math.round(height / 2)], scroll_direction: act.scroll, scroll_amount: 5, tabId });
+      done += 1;
+    }
+    if (text) {
+      await b.call('computer', { action: 'type', text, tabId });
+      done += 1;
+    }
+    if (secret) {
+      // Into the field the owner tapped; only on the shop's own site (checkTab above).
+      await b.call('computer', { action: 'type', text: login[secret], tabId });
+      done += 1;
+    }
+    if (key) {
+      await b.call('computer', { action: 'key', text: key, tabId });
+      done += 1;
+    }
+    return { ok: true, actions: done };
   } catch (err) {
     log.error('human check act failed', err);
     return { error: 'Chrome on the computer did not answer', code: 502 };
   }
 }
 
-// Closes the tab the run left open (best effort).
-async function closeTab(p) {
-  if (!p?.human?.tabId) return;
-  try {
-    await withChrome(async (call) => {
-      if (!(await checkTab(call, p))) await call('tabs_close_mcp', { tabId: p.human.tabId });
-    });
-  } catch (err) {
-    log.error('human check: closing the tab failed', err);
-  }
-}
-
-module.exports = { tabOf, problem, screen, act, closeTab, MAX_AGE_MS };
+module.exports = { begin, end, problem, screen, act, pageOf, MAX_AGE_MS };
