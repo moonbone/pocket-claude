@@ -35,7 +35,8 @@ const hostOf = (url) => {
 };
 const onSite = (url, site) => {
   const h = hostOf(url);
-  return h === site || h.endsWith(`.${site}`);
+  const s = String(site || '').toLowerCase().replace(/^www\./, '');
+  return !!s && (h === s || h.endsWith(`.${s}`));
 };
 
 // The page the run stopped on: the address the extension last reported for

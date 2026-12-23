@@ -49,9 +49,14 @@ async function openChrome({ timeout = 60000 } = {}) {
 // Runs `work(call)` with a bridge to Chrome; `call(tool, args)` →
 // { text, images: [{ mimeType, buffer }], isError }.
 async function withChrome(work, { timeout = 60000 } = {}) {
+  // No model is behind this bridge: the server makes every call, and its
+  // callers keep the tab on one site (human-check.js checkTab). Without this
+  // mode every new connection asks for the site again in a Chrome window on
+  // the laptop, which nobody at the phone can answer. The owner's decision
+  // (2026-12-23); the browser runs skip it too (browser.js, dontAsk).
   const child = spawn(CLAUDE, ['--claude-in-chrome-mcp'], {
     stdio: ['pipe', 'pipe', 'pipe'],
-    env: { HOME: process.env.HOME, PATH: process.env.PATH, LANG: 'en_US.UTF-8' },
+    env: { HOME: process.env.HOME, PATH: process.env.PATH, LANG: 'en_US.UTF-8', CLAUDE_CHROME_PERMISSION_MODE: 'skip_all_permission_checks' },
   });
   const waiting = new Map();
   let buffer = '';
