@@ -69,6 +69,25 @@ app stops working until it's back on home Wi-Fi. The server still accepts the
 token on every route (legacy, not deprecated yet; the watch uses it). See
 `server/src/auth.js`.
 
+**Connector.** `/pc/mcp` is an MCP server with the task list, so Claude in any chat
+or voice call can list, read, add and change tasks and write on one. It can't
+delete a task or approve the assistant's actions. It has its own sign-in (OAuth,
+approved by signing in with Google as `PC_OWNER_EMAIL`), and its tokens don't
+work on `/pc/api`. To set it up:
+
+1. Add `PC_PUBLIC_URL` as an Authorized JavaScript origin on a Google OAuth web
+   client (Google Cloud console → Credentials).
+2. Set `PC_PUBLIC_URL`, `PC_GOOGLE_CLIENT_ID` and `PC_OWNER_EMAIL` in `server/.env`
+   and restart the server. The log says `mcp is on at …`.
+3. In Claude: Settings → Connectors → add a custom connector with
+   `<PC_PUBLIC_URL>/pc/mcp`, and sign in.
+
+If Claude can't find the sign-in, have CloudFront send `/.well-known/*` to this
+server too: discovery normally works under `/pc/*` alone, but a client that looks
+only at the root needs it. `GET /pc/api/connections` lists what is connected, and
+`DELETE /pc/api/connections/<id>` disconnects it at once. See `server/src/mcp.js`
+and `server/src/mcp-auth.js`.
+
 ```
 server/    Node/Express on :8788, all routes under /pc/api, Bearer POCKET_TOKEN or JWT
 android/   Kotlin + Compose app, package dev.moonbone.pocketclaude

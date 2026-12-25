@@ -76,6 +76,9 @@ app.get('/pc/api/usage', (req, res) => {
   const days = Math.min(30, Math.max(1, Number.parseInt(req.query.days, 10) || 7));
   res.json(require('./usage').summary(days));
 });
+// The task list for Claude's own chats and calls, as a connector (mcp.js). It
+// has its own sign-in (mcp-auth.js); after /pc/api's auth, for /pc/api/connections.
+require('./mcp').mountMcp(app, { secret: JWT_SECRET });
 
 app.get('/pc/api/health', (req, res) => res.json({ ok: true, auth: req.auth }));
 
