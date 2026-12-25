@@ -117,7 +117,9 @@ function userAgent() {
   return agent;
 }
 
-async function open() {
+// `locked: false`: nothing is held (the owner's choice for a task's browser,
+// 2026-12-25); the proxy still refuses home and private addresses.
+async function open({ locked = true } = {}) {
   const { chromium } = require('playwright-core');
   const proxyPort = await startProxy();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pocket-claude-browser-'));
@@ -159,7 +161,7 @@ async function open() {
   }
   const context = browser.contexts()[0];
   const id = crypto.randomBytes(8).toString('hex');
-  const s = { id, cdp, locked: true, blocked: 0 };
+  const s = { id, cdp, locked, blocked: 0 };
   await context.route('**/*', (route) => {
     const method = route.request().method();
     if (s.locked && method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {

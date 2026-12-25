@@ -168,12 +168,14 @@ or one an approved `doc_create` made; the new document's id is read from Drive's
 **A browser for a task.** When the owner asks on a task for something done on a website, the
 reply sets `browser: true` and `task-browser.js` runs a job in a Chromium of its own
 (`web-browser.js`): a new profile each job, the internet only (a proxy refuses loopback and
-private addresses), and every request other than GET aborted until approval, by the server's
-own CDP connection. The run gets only Playwright's MCP tools (no evaluate, no uploads) and a
-prompt built from the task and the owner's words. A filled form becomes a card, kind
+private addresses), with nothing held (the owner's choice, 2026-12-25: searches and forms on
+the sites work). The run gets only Playwright's MCP tools (no evaluate, no uploads) and a
+prompt with the whole task, the reply's messages included, so it has what the reply found in
+mail and the calendar; stopping before the final send is its prompt's rule. The research
+worker still gets only the owner's words and web search. A filled form becomes a card, kind
 `browser_submit`, payload `{ jobId, url, host, pageTitle, submit, filled: [{field, value}],
-shots }`; screenshots at `GET /agent/browser/:jobId/shots/:name`. Approving unlocks the same
-browser and a run clicks the named button once (the guard allows one click). The browser
+shots }`; screenshots at `GET /agent/browser/:jobId/shots/:name`. Approving runs, in the same
+browser, a run that clicks the named button once (the guard allows one click). The browser
 closes after 45 minutes, on dismiss, after sending, and on a restart.
 
 **Shop logins from 1Password.** The `purchase_login` card takes a username and password or
