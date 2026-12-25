@@ -10,7 +10,7 @@ const express = require('express');
 const { assist } = require('./assistant');
 const { addScreen, takeScreen } = require('./screens');
 const { Store } = require('./jobs');
-const { tasks, reviews, taskFields, startReview, postMessage } = require('./tasks');
+const { tasks, reviews, taskFields, startReview, postMessage, stopReply, warmUp, forget, watchTask } = require('./tasks');
 const inbox = require('./inbox');
 const keep = require('./keep');
 const { createAuth, fromLan } = require('./auth');
@@ -292,6 +292,34 @@ app.post('/pc/api/tasks/:id/messages', express.json(), (req, res) => {
   res.status(202).json(postMessage(task.id, text.slice(0, 4000)));
 });
 
+// The owner opened the conversation: get Claude ready for a message.
+app.post('/pc/api/tasks/:id/open', (req, res) => {
+  if (!tasks.get(req.params.id)) return res.status(404).json({ error: 'no such task' });
+  warmUp(req.params.id);
+  res.status(204).end();
+});
+
+app.post('/pc/api/tasks/:id/stop', (req, res) => {
+  if (!stopReply(req.params.id)) return res.status(409).json({ error: 'Claude is not answering' });
+  res.status(202).end();
+});
+
+// The task as it changes, and Claude's answer as it's written: server-sent
+// events, each one JSON (watchTask). A comment every 10 seconds keeps the
+// connection open through CloudFront, which gives up after 30 of silence. A
+// phone that can't keep it open polls GET /tasks/:id, as before.
+app.get('/pc/api/tasks/:id/stream', (req, res) => {
+  if (!tasks.get(req.params.id)) return res.status(404).json({ error: 'no such task' });
+  res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no' });
+  res.flushHeaders();
+  const stop = watchTask(req.params.id, (event) => {
+    res.write(`data: ${JSON.stringify(event)}\n\n`);
+    if (event.type === 'task' && !event.task) res.end();
+  });
+  const ping = setInterval(() => res.write(':\n\n'), 10000);
+  res.on('close', () => { clearInterval(ping); stop(); });
+});
+
 app.patch('/pc/api/tasks/:id', express.json(), (req, res) => {
   if (!tasks.get(req.params.id)) return res.status(404).json({ error: 'no such task' });
   const fields = taskFields(req.body || {});
@@ -301,7 +329,7 @@ app.patch('/pc/api/tasks/:id', express.json(), (req, res) => {
 
 app.delete('/pc/api/tasks/:id', (req, res) => {
   if (!tasks.get(req.params.id)) return res.status(404).json({ error: 'no such task' });
-  tasks.remove(req.params.id);
+  forget(req.params.id);
   res.status(204).end();
 });
 

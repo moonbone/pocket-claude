@@ -23,20 +23,29 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Mail
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -62,10 +71,15 @@ import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import dev.moonbone.pocketclaude.Api
+import dev.moonbone.pocketclaude.ApiException
 import dev.moonbone.pocketclaude.TaskItem
 import dev.moonbone.pocketclaude.TaskMessage
 import dev.moonbone.pocketclaude.tasks.TasksWidget
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -265,15 +279,24 @@ private fun TaskCard(task: TaskItem, onOpen: () -> Unit, onStatus: (String) -> U
     }
 }
 
-/** One task: its status, notes, and the conversation with Claude about it. */
+/**
+ * One task as a chat with Claude: the conversation, the answer appearing as it's written, and
+ * the task's status and notes above it.
+ */
 @Composable
 private fun TaskDetail(id: String, onBack: () -> Unit) {
     val context = LocalContext.current
     val api = remember { Api(context) }
     val scope = rememberCoroutineScope()
-    var task by remember { mutableStateOf<TaskItem?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var task by remember(id) { mutableStateOf<TaskItem?>(null) }
+    var error by remember(id) { mutableStateOf<String?>(null) }
     var draft by rememberSaveable(id) { mutableStateOf("") }
+    // The owner's message, shown at once, until the server has it.
+    var sending by remember(id) { mutableStateOf<String?>(null) }
+    // The answer so far, and what Claude is doing when it isn't writing.
+    var partial by remember(id) { mutableStateOf("") }
+    var activity by remember(id) { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
@@ -285,35 +308,98 @@ private fun TaskDetail(id: String, onBack: () -> Unit) {
                 api.deleteTask(id)
                 TasksWidget.refresh(context)
                 onBack()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 error = e.message ?: e.toString()
             }
         }
     }
 
-    fun change(block: suspend () -> TaskItem?) {
+    fun show(fresh: TaskItem) {
+        task = fresh
+        error = null
+        if (fresh.replying) {
+            // The server has the owner's message: it's in the thread now.
+            sending = null
+        } else {
+            partial = ""
+            activity = null
+        }
+    }
+
+    fun change(block: suspend () -> TaskItem) {
         scope.launch {
             try {
-                block()?.let { task = it }
-                error = null
+                show(block())
                 TasksWidget.refresh(context)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 error = e.message ?: e.toString()
             }
         }
     }
 
-    // Polls fast while Claude is answering, slowly otherwise (the hourly review can add to the
-    // thread). Keyed on `replying` so sending a message switches to fast polling right away.
-    LaunchedEffect(id, task?.replying) {
-        while (true) {
+    fun send() {
+        val text = draft.trim()
+        draft = ""
+        sending = text
+        scope.launch {
+            listState.scrollToItem(0)
             try {
-                task = api.task(id)
-                error = null
+                val sent = api.sendTaskMessage(id, text)
+                // On a slow connection the stream may be ahead of this answer.
+                if ((task?.thread?.lastOrNull()?.at ?: "") <= (sent.thread.lastOrNull()?.at ?: "")) show(sent)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
+                // Not sent: give the text back, unless the owner is already writing another.
+                if (draft.isBlank()) draft = text
                 error = e.message ?: e.toString()
             }
-            delay(if (task?.replying == true) 2000 else 30_000)
+            sending = null
+        }
+    }
+
+    // While the screen is showing: the server's stream, opened again whenever it ends. With no
+    // stream (an older server, a network that won't hold one) this polls, as fast as an answer
+    // needs.
+    LaunchedEffect(id) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            launch {
+                try {
+                    api.openTask(id)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Only a head start: the answer comes without it too.
+                }
+            }
+            while (true) {
+                activity = null
+                try {
+                    api.taskEvents(id).collect { event ->
+                        when (event.type) {
+                            "task" -> event.task?.let { show(it) } ?: onBack()
+                            "text" -> partial = partial.take(event.from) + event.text
+                            "activity" -> activity = event.activity
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // The poll below says what's wrong, if anything is.
+                }
+                try {
+                    show(api.task(id))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    error = e.message ?: e.toString()
+                }
+                delay(if (task?.replying == true) 1000 else 5000)
+            }
         }
     }
 
@@ -325,9 +411,11 @@ private fun TaskDetail(id: String, onBack: () -> Unit) {
         t.thread.isEmpty() && !t.suggestion.isNullOrBlank() -> listOf(TaskMessage("claude", t.suggestion, t.suggested))
         else -> t.thread
     }
-    LaunchedEffect(thread.size, t?.replying) {
-        if (thread.isNotEmpty()) listState.animateScrollToItem(listState.layoutInfo.totalItemsCount - 1)
-    }
+    // The summary stands in for the messages it covers; they open on request.
+    val summary = t?.summary
+    val covered = if (summary?.through != null) thread.count { (it.at ?: "") <= summary.through } else 0
+    val messages = if (showCovered) thread else thread.drop(covered)
+    val replying = t?.replying == true || sending != null
 
     Column(Modifier.fillMaxSize().imePadding()) {
         // The tab's content runs under the status bar (each tab's top bar makes room for it), so
@@ -336,73 +424,99 @@ private fun TaskDetail(id: String, onBack: () -> Unit) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
             Text(
                 t?.title ?: "Task",
-                style = contentDirection(MaterialTheme.typography.titleLarge),
+                style = contentDirection(MaterialTheme.typography.titleMedium),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
+            if (t != null) StatusMenu(t) { s -> change { api.updateTask(id, status = s) } }
             IconButton(enabled = t != null, onClick = { editing = true }) { Icon(Icons.Default.Edit, "Edit") }
             IconButton(enabled = t != null, onClick = { deleting = true }) { Icon(Icons.Default.Delete, "Delete task") }
         }
+        // From the bottom up, newest first: the list stays at the end while an answer grows, and
+        // stays where it is when the owner has scrolled up to read.
         LazyColumn(
             state = listState,
+            reverseLayout = true,
             contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.weight(1f).fillMaxWidth(),
         ) {
-            if (t != null) {
-                item { StatusChips(t) { s -> change { api.updateTask(id, status = s) } } }
-                if (!t.notes.isNullOrBlank()) item { SelectionContainer { Text(linkified(t.notes), style = MaterialTheme.typography.bodyMedium) } }
-                if (thread.isEmpty() && !t.replying) {
-                    item {
+            (error ?: t?.replyError?.takeIf { !replying })?.let { message ->
+                item(key = "error") { Text(message, color = MaterialTheme.colorScheme.error) }
+            }
+            if (replying) item(key = "answer") { AnswerInProgress(partial, activity) }
+            sending?.let { text -> item(key = "sending") { MessageRow(TaskMessage("owner", text)) } }
+            items(messages.size, key = { "m${thread.size - 1 - it}" }) { MessageRow(messages[messages.size - 1 - it]) }
+            if (covered > 0) {
+                item(key = "covered") {
+                    TextButton(onClick = { showCovered = !showCovered }) {
+                        Text(if (showCovered) "Hide the $covered earlier messages" else "Show the $covered earlier messages")
+                    }
+                }
+            }
+            summary?.let { item(key = "summary") { SummaryCard(it) } }
+            if (t != null && thread.isEmpty() && !replying) {
+                item(key = "hint") {
+                    Text(
+                        "Write here what you did, what's blocking you or what you need, and Claude will help with the next step.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            t?.notes?.takeIf { it.isNotBlank() }?.let { notes ->
+                item(key = "notes") {
+                    SelectionContainer {
                         Text(
-                            "Write here what you did, what's blocking you or what you need, and Claude will help with the next step.",
-                            style = MaterialTheme.typography.bodySmall,
+                            linkified(notes),
+                            style = contentDirection(MaterialTheme.typography.bodyMedium),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
                 }
-                // The summary stands in for the messages it covers; they open on request.
-                val summary = t.summary
-                val covered = if (summary?.through != null) thread.filter { (it.at ?: "") <= summary.through } else emptyList()
-                if (summary != null) {
-                    item { SummaryCard(summary) }
-                    if (covered.isNotEmpty()) {
-                        item {
-                            TextButton(onClick = { showCovered = !showCovered }) {
-                                Text(if (showCovered) "Hide the ${covered.size} earlier messages" else "Show the ${covered.size} earlier messages")
-                            }
-                        }
-                    }
-                }
-                items(if (showCovered || summary == null) thread else thread - covered.toSet()) { MessageBubble(it) }
-                if (t.replying) {
-                    item {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CircularProgressIndicator(Modifier.size(16.dp))
-                            Text("Claude is answering…", style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                }
-                t.replyError?.takeIf { !t.replying }?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
             }
-            error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 16.dp, end = 4.dp, bottom = 8.dp)) {
+        Row(
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+        ) {
             OutlinedTextField(
                 value = draft,
                 onValueChange = { draft = it },
-                placeholder = { Text("Reply or add a note…") },
-                maxLines = 5,
+                placeholder = { Text("Message Claude") },
+                textStyle = contentDirection(LocalTextStyle.current),
+                shape = RoundedCornerShape(28.dp),
+                maxLines = 6,
                 modifier = Modifier.weight(1f),
             )
-            IconButton(
-                enabled = t != null && !t.replying && draft.isNotBlank(),
-                onClick = {
-                    val text = draft.trim()
-                    draft = ""
-                    change { api.sendTaskMessage(id, text) }
-                },
-            ) { Icon(Icons.AutoMirrored.Filled.Send, "Send") }
+            if (replying) {
+                FilledIconButton(
+                    // Until the server has the message there is nothing to stop.
+                    enabled = sending == null,
+                    onClick = {
+                        scope.launch {
+                            try {
+                                api.stopTaskReply(id)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                // 409: the answer was finished just before.
+                                if ((e as? ApiException)?.code != 409) error = e.message ?: e.toString()
+                            }
+                        }
+                    },
+                    modifier = Modifier.padding(bottom = 4.dp).size(48.dp),
+                ) { Icon(Icons.Default.Stop, "Stop") }
+            } else {
+                FilledIconButton(
+                    enabled = t != null && draft.isNotBlank(),
+                    onClick = { send() },
+                    modifier = Modifier.padding(bottom = 4.dp).size(48.dp),
+                ) { Icon(Icons.AutoMirrored.Filled.Send, "Send") }
+            }
         }
     }
 
@@ -438,6 +552,31 @@ private fun TaskDetail(id: String, onBack: () -> Unit) {
     }
 }
 
+/** The task's status, small enough for the top of the chat; a tap opens the choices. */
+@Composable
+private fun StatusMenu(task: TaskItem, onStatus: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        AssistChip(
+            onClick = { open = true },
+            label = { Text(STATUSES.firstOrNull { it.first == task.status }?.second ?: task.status) },
+            trailingIcon = { Icon(Icons.Default.ArrowDropDown, "Change status", Modifier.size(18.dp)) },
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            STATUSES.forEach { (status, label) ->
+                DropdownMenuItem(
+                    text = { Text(label) },
+                    trailingIcon = { if (status == task.status) Icon(Icons.Default.Check, "Current") },
+                    onClick = {
+                        open = false
+                        if (status != task.status) onStatus(status)
+                    },
+                )
+            }
+        }
+    }
+}
+
 /** The conversation so far, summed up by the assistant twice a week. */
 @Composable
 private fun SummaryCard(summary: TaskSummary) {
@@ -447,28 +586,58 @@ private fun SummaryCard(summary: TaskSummary) {
                 "Summary so far" + (summary.at?.take(10)?.let { " · $it" } ?: ""),
                 style = MaterialTheme.typography.labelMedium,
             )
-            SelectionContainer { Text(linkified(summary.text), style = MaterialTheme.typography.bodyMedium) }
+            SelectionContainer {
+                Text(linkified(summary.text), style = contentDirection(MaterialTheme.typography.bodyMedium), modifier = Modifier.fillMaxWidth())
+            }
         }
     }
 }
 
+/** The owner's words in a bubble; Claude's as plain text across the screen, easier to read when long. */
 @Composable
-private fun MessageBubble(message: TaskMessage) {
-    val mine = message.from == "owner"
-    Box(Modifier.fillMaxWidth(), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
-        Surface(
-            color = if (mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
-            shape = CardDefaults.shape,
-            modifier = Modifier.widthIn(max = 320.dp),
-        ) {
-            Row(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!mine) Icon(Icons.Default.AutoAwesome, null, Modifier.size(18.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    // Research the assistant did on its own, apart from the replies in this conversation.
-                    if (message.from == "agent") Text("Assistant's research", style = MaterialTheme.typography.labelMedium)
-                    // Long press selects, so a reply or part of it can be copied.
-                    SelectionContainer { Text(linkified(message.text), style = MaterialTheme.typography.bodyMedium) }
+private fun MessageRow(message: TaskMessage) {
+    if (message.from == "owner") {
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.widthIn(max = 320.dp),
+            ) {
+                // Long press selects, so a message or part of it can be copied.
+                SelectionContainer(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                    Text(linkified(message.text), style = contentDirection(MaterialTheme.typography.bodyLarge))
                 }
+            }
+        }
+    } else {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // Research the assistant did on its own, apart from the replies in this conversation.
+            if (message.from == "agent") {
+                Text("Assistant's research", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            SelectionContainer {
+                Text(linkified(message.text), style = contentDirection(MaterialTheme.typography.bodyLarge), modifier = Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
+/** Claude's answer as it's written, and under it what Claude is doing while there's nothing new to read. */
+@Composable
+private fun AnswerInProgress(partial: String, activity: String?) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Links become tappable once the answer is whole: half an address would open the wrong page.
+        if (partial.isNotEmpty()) {
+            Text(partial, style = contentDirection(MaterialTheme.typography.bodyLarge), modifier = Modifier.fillMaxWidth())
+        }
+        if (partial.isEmpty() || activity != null) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                Text(
+                    "${activity ?: "Thinking"}…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

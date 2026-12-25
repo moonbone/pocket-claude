@@ -13,8 +13,11 @@ suggestion on each task, and when there's something worth saying it sends a
 notification. You can turn this off in Settings, or ask for it on demand with
 "Ask Claude for suggestions".
 
-Tapping a task opens a conversation with Claude about it. Claude answers in the
-background and can read Gmail and Dropbox, write Gmail drafts (never send),
+Tapping a task opens a chat with Claude about it. Opening it starts Claude on the
+laptop, and the same session answers every message until it's been quiet for 15
+minutes, so answers start quickly and appear as they're written; a button stops
+one midway. A later message opens a new session, which reads the conversation so
+far. Claude can read Gmail and Dropbox, write Gmail drafts (never send),
 create calendar reminders, and work in Google Docs and Drive. The exact list of
 allowed tools, with what's left out and why, is `server/src/task-tools.js`.
 

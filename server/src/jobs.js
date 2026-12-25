@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { EventEmitter } = require('events');
 
 // Every request that ends up in claude takes longer than CloudFront's 30s
 // origin timeout, so nothing is answered inline: a POST creates a job, the
@@ -13,6 +14,8 @@ class Store {
     this.dir = path.join(DATA_DIR, kind);
     fs.mkdirSync(this.dir, { recursive: true });
     this.items = new Map();
+    // Emits an item's id with the item each time it's saved, or null once removed.
+    this.changes = new EventEmitter().setMaxListeners(0);
     for (const file of fs.readdirSync(this.dir)) {
       if (!file.endsWith('.json')) continue;
       const job = JSON.parse(fs.readFileSync(path.join(this.dir, file), 'utf8'));
@@ -46,12 +49,14 @@ class Store {
   remove(id) {
     this.items.delete(id);
     fs.rmSync(path.join(this.dir, `${id}.json`), { force: true });
+    this.changes.emit(id, null);
   }
 
   save(job) {
     const file = path.join(this.dir, `${job.id}.json`);
     fs.writeFileSync(`${file}.tmp`, JSON.stringify(job, null, 2));
     fs.renameSync(`${file}.tmp`, file);
+    this.changes.emit(job.id, job);
   }
 }
 

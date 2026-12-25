@@ -2,7 +2,11 @@ package dev.moonbone.pocketclaude
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
@@ -101,6 +105,19 @@ data class TaskMessage(
 
 @Serializable
 data class TaskSummary(val text: String, val at: String? = null, val through: String? = null)
+
+/** One message of a task's stream ([Api.taskEvents]). */
+@Serializable
+data class TaskEvent(
+    /** task (it changed; [task] null: deleted), text or activity. */
+    val type: String,
+    val task: TaskItem? = null,
+    /** The answer being written has [text] from character [from] on. */
+    val from: Int = 0,
+    val text: String = "",
+    /** What Claude is doing right now ("Looking in your mail"), or null while it writes. */
+    val activity: String? = null,
+)
 
 @Serializable
 private data class TaskMessageRequest(val text: String)
@@ -337,6 +354,45 @@ class Api(context: Context) {
     /** Writes on a task. Claude answers in the background: poll [task] until `replying` is false. */
     suspend fun sendTaskMessage(id: String, text: String): TaskItem =
         json.decodeFromString(post("/tasks/$id/messages", json.encodeToString(TaskMessageRequest.serializer(), TaskMessageRequest(text))))
+
+    /** Has the server get Claude ready for a message on this task, so its answer starts sooner. */
+    suspend fun openTask(id: String) {
+        post("/tasks/$id/open", "{}")
+    }
+
+    /** Stops the answer Claude is writing; what's already written stays in the thread. */
+    suspend fun stopTaskReply(id: String) {
+        post("/tasks/$id/stop", "{}")
+    }
+
+    /**
+     * The task now, each time it changes, and Claude's answer as it's written. Ends when the
+     * server closes it and fails when the connection does; the caller opens it again.
+     */
+    fun taskEvents(id: String): Flow<TaskEvent> = callbackFlow {
+        val call = withContext(Dispatchers.IO) {
+            refreshJwt()
+            val jwt = validJwt() ?: throw ApiException(401, NO_JWT)
+            streamClient.newCall(request(url("/tasks/$id/stream")).header("Authorization", "Bearer $jwt").build())
+        }
+        launch(Dispatchers.IO) {
+            try {
+                call.execute().use { res ->
+                    if (!res.isSuccessful) throw ApiException(res.code, "HTTP ${res.code}")
+                    val source = res.body?.source() ?: throw ApiException(res.code, "Empty response")
+                    while (true) {
+                        val line = source.readUtf8Line() ?: break
+                        // Anything else is an empty line or the comment that keeps the connection open.
+                        if (line.startsWith("data: ")) this@callbackFlow.send(json.decodeFromString<TaskEvent>(line.removePrefix("data: ")))
+                    }
+                }
+                close()
+            } catch (e: Exception) {
+                close(e)
+            }
+        }
+        awaitClose { call.cancel() }
+    }
 
     suspend fun addTask(title: String, notes: String): TaskItem =
         json.decodeFromString(post("/tasks", taskJson.encodeToString(TaskRequest.serializer(), TaskRequest(title, notes))))
@@ -583,6 +639,8 @@ class Api(context: Context) {
             .readTimeout(60, TimeUnit.SECONDS)
             .writeTimeout(10, TimeUnit.MINUTES)
             .build()
+        /** The server writes something every 10 seconds, so a longer silence means the connection is gone. */
+        private val streamClient = client.newBuilder().readTimeout(25, TimeUnit.SECONDS).build()
         /** Short timeouts: away from home the LAN address just doesn't answer. */
         private val mintClient = client.newBuilder()
             .connectTimeout(2, TimeUnit.SECONDS)
