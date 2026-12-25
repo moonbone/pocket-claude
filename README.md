@@ -70,8 +70,8 @@ token on every route (legacy, not deprecated yet; the watch uses it). See
 `server/src/auth.js`.
 
 **Connector.** `/pc/mcp` is an MCP server with the task list, so Claude in any chat
-or voice call can list, read, add and change tasks and write on one. It can't
-delete a task or approve the assistant's actions. It has its own sign-in (OAuth,
+or voice call can list, read, add and change tasks. It can't delete a task, write
+in its conversation or approve the assistant's actions. It has its own sign-in (OAuth,
 approved by signing in with Google as `PC_OWNER_EMAIL`), and its tokens don't
 work on `/pc/api`. To set it up:
 

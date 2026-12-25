@@ -273,7 +273,7 @@ main{max-width:440px;margin:48px auto;padding:24px}h1{font-size:20px}#err{color:
 
   function consentPage(res, { name, host, request }) {
     page(res, 200, `<h1>Connect ${esc(name)} to your tasks?</h1>
-<p>It will be able to read your Pocket Claude tasks and their conversations, add and change tasks, and write on a task in your name. It can't delete tasks or approve the assistant's actions.</p>
+<p>It will be able to read your Pocket Claude tasks and their conversations, and add and change tasks. It can't delete tasks, write in their conversations or approve the assistant's actions.</p>
 <p>You will return to <b>${esc(host)}</b>.</p>
 <p>Signing in with Google approves the connection. To refuse, close this page.</p>
 <div id="google"></div><p id="err" role="alert"></p>`, `
