@@ -1,6 +1,9 @@
+const { EventEmitter } = require('events');
 const { runClaude, dateContext, CALENDAR_RULES } = require('./claude');
 const { TASK_REPLY_TOOLS, TASK_REPLY_ABILITIES } = require('./task-tools');
 const { Store } = require('./jobs');
+const { ChatSession, SessionPool } = require('./chat-session');
+const claudeSettings = require('./claude-settings');
 const log = require('./logger');
 
 // The owner's task list, edited from the phone. Every hour (08:00–21:00, the
@@ -10,7 +13,9 @@ const log = require('./logger');
 //
 // Each task also has a thread: Claude's suggestions and the owner's replies.
 // When the owner writes on a task, Claude answers on it, so the two keep
-// working the task forward; the hourly review reads the thread too.
+// working the task forward; the hourly review reads the thread too. That
+// conversation is a session that stays open between messages, and the phone
+// sees the answer as it's written (watchTask).
 //
 // A review takes longer than CloudFront's 30s timeout, so it's a job the
 // phone polls, like commands. Status: running → done, or error.
@@ -198,17 +203,71 @@ function startReview() {
   return review;
 }
 
-function replyPrompt(task) {
+// --- The conversation on a task ---
+
+// Medium effort by default: here a quick answer matters more than the last bit
+// of thought, and the owner is there to ask again.
+const chats = new SessionPool({
+  create: (onClose) => new ChatSession({
+    tools: ['WebSearch'],
+    // The list and why: task-tools.js.
+    allowedTools: TASK_REPLY_TOOLS,
+    kind: 'task reply',
+    // The model chosen in the app for replies in a task (claude-settings.js).
+    model: claudeSettings.current('task reply').model,
+    effort: process.env.PC_CHAT_EFFORT || 'medium',
+    onClose,
+  }),
+});
+// What is being written right now, by task id: { text, activity }. Only in
+// memory; the whole answer goes into the thread when it's done.
+const live = new Map();
+const liveChanges = new EventEmitter().setMaxListeners(0);
+
+// Claude ends its answer with the task's next step, for the task's card, and a
+// line that starts the browser (task-browser.js) when the owner asked for one.
+// The owner never sees the tags, nor the beginning of one while it's written.
+const HIDDEN_TAGS = ['<next>', '<browser>'];
+const hiddenFrom = (raw) => Math.min(...HIDDEN_TAGS.map((t) => raw.indexOf(t)).filter((at) => at >= 0), raw.length);
+const tagText = (raw, tag) => (raw.includes(`<${tag}>`) ? raw.split(`<${tag}>`)[1].split(`</${tag}>`)[0].trim() : '');
+function splitReply(raw) {
+  return { reply: raw.slice(0, hiddenFrom(raw)).trim(), suggestion: tagText(raw, 'next'), browser: tagText(raw, 'browser') === 'start' };
+}
+function visible(raw) {
+  const at = hiddenFrom(raw);
+  if (at < raw.length) return raw.slice(0, at).trimEnd();
+  for (const tag of HIDDEN_TAGS) {
+    for (let n = tag.length - 1; n > 0; n--) if (raw.endsWith(tag.slice(0, n))) return raw.slice(0, -n).trimEnd();
+  }
+  return raw;
+}
+
+const taskFacts = (task) => JSON.stringify({
+  title: task.title,
+  notes: task.notes || undefined,
+  status: { todo: 'to do', doing: 'in progress', done: 'done' }[task.status],
+  created: task.created,
+});
+
+// The first message of a session: the rules, the task and the conversation so far.
+function openingPrompt(task) {
   return [
-    "You are the owner's personal assistant, working with them on one task from their task",
-    'list. Below are the task and your conversation about it so far; the last message is the',
-    "owner's, and you are answering it.",
+    "You are the owner's personal assistant, in a chat with them about one task from their",
+    'task list. Below are the task and your conversation about it so far; the last message is',
+    "the owner's, and you are answering it. Their next messages will follow in this session.",
     '',
     dateContext(),
     '',
     'Help them move the task forward: answer what they asked, take in what they told you',
-    '(progress, blockers, decisions), and say what the next concrete step is. You may use',
-    'WebSearch when current information would make the answer clearly better.',
+    '(progress, blockers, decisions), and say what the next concrete step is when there is one.',
+    'You may use WebSearch when current information would make the answer clearly better.',
+    '',
+    'Write as in a chat: straight to the answer, as short as it can be, plain text with no',
+    "markdown. Don't announce what you are about to look up; just do it, then answer.",
+    "Write in the owner's language (Hebrew unless they write in English).",
+    'Write every link in full, starting with https://, so the app can open it.',
+    'End every answer with one line, which the owner does not see in the chat:',
+    '<next>the next step on this task as things stand now, in one or two sentences</next>',
     '',
     TASK_REPLY_ABILITIES,
     '',
@@ -216,73 +275,84 @@ function replyPrompt(task) {
     '',
     'A browser: when the owner, in their last message, asks for something to be done on a website',
     '(fill in a form, book an appointment, look something up that takes clicking through a site),',
-    'set "browser": true. A separate browser, empty and without their logins, then does it from their',
-    'own words and stops before sending anything; they approve the filled form on a card. In "reply"',
-    'say that the browser is on it and will report here; for a form, make sure the owner gave every',
-    'detail it needs (ask first, with "browser": false, if not). Not for anything that needs signing',
-    'in or paying.',
-    '',
-    'Reply with ONLY a JSON object, no code fence, in this shape:',
-    '{"reply": "...", "suggestion": "...", "browser": false}',
-    '- reply: your answer, as plain text (no markdown headers), as short as it can be.',
-    '- suggestion: one or two sentences, the next step on this task as things stand now.',
-    '  It is shown on the task in the list.',
-    "Write in the owner's language (Hebrew unless they write in English).",
-    'Write every link in full, starting with https://, so the app can open it.',
+    'a separate browser, empty and without their logins, can do it from this task and conversation.',
+    'It stops before sending anything; they approve the filled form on a card. To start it, say in',
+    'your answer that the browser is on it and will report here, and add one more line after <next>:',
+    '<browser>start</browser>',
+    'For a form, make sure the owner gave every detail it needs (ask first, without that line, if',
+    'not). Not for anything that needs signing in or paying.',
     '',
     '--- TASK ---',
-    JSON.stringify({
-      title: task.title,
-      notes: task.notes || undefined,
-      status: { todo: 'to do', doing: 'in progress', done: 'done' }[task.status],
-      created: task.created,
-    }),
+    taskFacts(task),
     '--- CONVERSATION ---',
     ...threadLines(task),
     '--- END ---',
   ].join('\n');
 }
 
-function parseReply(raw) {
-  try {
-    const parsed = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1));
-    const reply = String(parsed.reply || '').trim();
-    if (reply) return { reply, suggestion: String(parsed.suggestion || '').trim(), browser: parsed.browser === true };
-  } catch {}
-  // Better the answer without an updated suggestion than no answer.
-  return { reply: raw.trim(), suggestion: '' };
+// Later messages: the owner's words, and what changed on the task meanwhile
+// (an edit, a suggestion from the hourly review, the assistant's research).
+function followUpPrompt(task, seen) {
+  const thread = task.thread || [];
+  const between = thread.slice(0, -1).filter((m) => m.at > seen.asked && m.at !== seen.answered);
+  return [
+    dateContext(),
+    ...(taskFacts(task) !== seen.facts ? ['The task was changed since your last answer. It is now:', taskFacts(task)] : []),
+    ...(between.length ? ['Added to the conversation since your last answer:', ...threadLines({ thread: between })] : []),
+    'The owner writes:',
+    thread.at(-1).text,
+  ].join('\n');
 }
 
 async function runReply(id) {
+  const now = { text: '', activity: null, stopped: false };
+  live.set(id, now);
+  const show = () => liveChanges.emit(id, now);
+  const started = Date.now();
+  let firstText = null;
   try {
-    const raw = await runClaude({
-      kind: 'task reply',
-      prompt: replyPrompt(tasks.get(id)),
-      tools: ['WebSearch'],
-      // The list and why: task-tools.js.
-      allowedTools: TASK_REPLY_TOOLS,
-      // The connectors only load with the config copy (see runClaude).
-      calendar: true,
-      timeout: 300000,
+    const session = chats.get(id);
+    const warm = session.turns > 0;
+    const task = tasks.get(id);
+    // As they are now: the task may change while Claude is answering.
+    const facts = taskFacts(task);
+    const asked = task.thread.at(-1).at;
+    const answer = session.turn(warm ? followUpPrompt(task, session.seen) : openingPrompt(task), {
+      onText: (raw) => {
+        if (now.stopped) return;
+        firstText ??= Date.now() - started;
+        now.text = visible(raw);
+        show();
+      },
+      onActivity: (activity) => { now.activity = activity; show(); },
     });
-    const { reply, suggestion, browser } = parseReply(raw);
+    const { reply, suggestion, browser } = splitReply(await answer);
     if (!tasks.get(id)) return;
-    const now = new Date().toISOString();
-    addMessage(id, 'claude', reply, { replying: false, ...(suggestion && { suggestion, suggested: now }) });
-    // The browser job is built from the owner's words (task-browser.js), not from this reply.
+    if (!reply) throw new Error('claude answered nothing');
+    live.delete(id);
+    const at = new Date().toISOString();
+    const updated = addMessage(id, 'claude', reply, { replying: false, ...(suggestion && { suggestion, suggested: at }) });
+    session.seen = { asked, answered: updated.thread.at(-1).at, facts };
     if (browser) {
       const out = require('./task-browser').start(id);
       if (out.error) addMessage(id, 'agent', `הדפדפן לא התחיל: ${out.error}`);
     }
-    log.info(`task reply done id=${id}`, `chars=${reply.length}`);
+    log.info(`task reply done id=${id}`, `chars=${reply.length}`, `warm=${warm}`, `first=${firstText}ms`, `all=${Date.now() - started}ms`);
   } catch (err) {
-    log.error(`task reply id=${id} failed`, err);
-    if (tasks.get(id)) tasks.update(id, { replying: false, replyError: 'Claude failed to answer' });
+    live.delete(id);
+    if (!tasks.get(id)) return;
+    // What was already written stays, so nothing the owner read disappears.
+    const text = now.text.trim();
+    const fields = { replying: false, replyError: now.stopped ? null : 'Claude failed to answer' };
+    if (text) addMessage(id, 'claude', `${text} …`, fields);
+    else tasks.update(id, fields);
+    if (now.stopped) log.info(`task reply stopped id=${id}`);
+    else log.error(`task reply id=${id} failed`, err);
   }
 }
 
-// The owner writes on a task; Claude answers in the background (the phone
-// polls the task until `replying` is false).
+// The owner writes on a task; Claude answers in the background (`replying` is
+// true until then).
 function postMessage(id, text) {
   const task = addMessage(id, 'owner', text, { replying: true, replyError: null });
   log.info(`task message id=${id}`, `text=${JSON.stringify(text)}`);
@@ -290,4 +360,66 @@ function postMessage(id, text) {
   return task;
 }
 
-module.exports = { tasks, reviews, taskFields, startReview, postMessage, addAgentNote, setSummary, parseReview, parseReply };
+// The owner stops the answer. The session ends with it; the next message opens
+// a new one, which reads the conversation from the thread.
+function stopReply(id) {
+  const now = live.get(id);
+  if (!now) return false;
+  now.stopped = true;
+  chats.close(id);
+  return true;
+}
+
+// The owner opened the task: start its session now, so it's ready by the time
+// they've written something. Nothing is sent to Claude until they do.
+function warmUp(id) {
+  try {
+    chats.get(id);
+  } catch (err) {
+    log.error(`chat session for task ${id} did not open`, err);
+  }
+}
+
+function forget(id) {
+  if (live.has(id)) live.get(id).stopped = true;
+  chats.close(id);
+  tasks.remove(id);
+}
+
+// Follows a task for the phone. `send` gets { type: 'task', task } now and on
+// every change (task null: deleted), and while Claude is answering
+// { type: 'text', from, text }: the answer from character `from` on, and
+// { type: 'activity', activity }. Returns a function that ends it.
+function watchTask(id, send) {
+  let sent = '';
+  let activity = null;
+  let timer = null;
+  function flush() {
+    timer = null;
+    const now = live.get(id);
+    if (!now) return;
+    if (now.activity !== activity) send({ type: 'activity', activity: (activity = now.activity) });
+    if (now.text === sent) return;
+    let from = 0;
+    while (from < sent.length && sent[from] === now.text[from]) from++;
+    send({ type: 'text', from, text: now.text.slice(from) });
+    sent = now.text;
+  }
+  // A few times a second is smooth enough, and far fewer messages than words.
+  const onLive = () => { timer ??= setTimeout(flush, 80); };
+  const onTask = (task) => {
+    if (!live.has(id)) { sent = ''; activity = null; }
+    send({ type: 'task', task });
+  };
+  tasks.changes.on(id, onTask);
+  liveChanges.on(id, onLive);
+  onTask(tasks.get(id));
+  flush();
+  return () => {
+    clearTimeout(timer);
+    tasks.changes.off(id, onTask);
+    liveChanges.off(id, onLive);
+  };
+}
+
+module.exports = { tasks, reviews, taskFields, startReview, postMessage, stopReply, warmUp, forget, watchTask, addAgentNote, setSummary, parseReview, splitReply, visible };

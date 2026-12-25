@@ -98,14 +98,15 @@ const CALENDAR_RULES = [
 // the machine is logged out. Skipped if the real file changed meanwhile (another
 // claude refreshed — its pair is the live one), and the copy is checked before
 // it's trusted, since the sandbox could have written anything into it.
+// Returns what the real file holds as far as this run is concerned.
 function syncCredentials(original, copyPath) {
   let updated;
   try {
     updated = fs.readFileSync(copyPath, 'utf8');
   } catch {
-    return;
+    return original;
   }
-  if (updated === original) return;
+  if (updated === original) return original;
 
   try {
     const next = JSON.parse(updated).claudeAiOauth;
@@ -118,19 +119,47 @@ function syncCredentials(original, copyPath) {
       next.expiresAt > prev.expiresAt;
     if (!valid) {
       log.error('sandbox credentials changed but look wrong; not syncing back');
-      return;
+      return original;
     }
     if (fs.readFileSync(CREDENTIALS, 'utf8') !== original) {
       log.info('credentials changed outside the sandbox during the run; keeping those');
-      return;
+      return original;
     }
     const tmp = `${CREDENTIALS}.pocket-claude-${process.pid}`;
     fs.writeFileSync(tmp, updated, { mode: 0o600 });
     fs.renameSync(tmp, CREDENTIALS);
     log.info('synced refreshed credentials back from the sandbox');
+    return updated;
   } catch (err) {
     log.error('failed to sync sandbox credentials', err);
+    return original;
   }
+}
+
+// What a run with the connectors gets of the real home (see sandbox.js):
+// disposable copies of ~/.claude.json, with only the connectors that have an
+// allowed tool (writeConfigCopy), and, in a writable ~/.claude, of the OAuth
+// credentials. `sync` copies a refreshed login back, `current` is false once the
+// login changed outside, which makes this copy useless.
+function connectorHome(allowedTools, mediaDir = null) {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pocket-claude-cfg-'));
+  const configCopy = path.join(tmpDir, 'claude.json');
+  writeConfigCopy(configCopy, allowedTools, mediaDir);
+  fs.chmodSync(configCopy, 0o600);
+  const credsDir = path.join(tmpDir, 'dot-claude');
+  const copy = path.join(credsDir, '.credentials.json');
+  fs.mkdirSync(credsDir, { mode: 0o700 });
+  let original = fs.readFileSync(CREDENTIALS, 'utf8');
+  fs.writeFileSync(copy, original, { mode: 0o600 });
+  return {
+    configCopy,
+    credsDir,
+    sync() { original = syncCredentials(original, copy); },
+    current() {
+      try { return fs.readFileSync(CREDENTIALS, 'utf8') === original; } catch { return false; }
+    },
+    remove() { fs.rm(tmpDir, { recursive: true, force: true }, () => {}); },
+  };
 }
 
 // Runs `claude -p` inside the bwrap sandbox. `calendar` hands the sandbox a
@@ -176,7 +205,7 @@ function writeConfigCopy(target, allowedTools, mediaDir) {
 
 // `kind` names the part of the server that runs it, for the usage log (usage.js).
 function runClaude({ prompt, kind = 'other', allowedTools = [], tools = null, images = [], mediaDir = null, calendar = false, guard = null, secrets = null, mcp = null, timeout = 120000 }) {
-  let tmpDir, configCopy, credsDir, credsOriginal, guardDir, mcpDir;
+  let home, guardDir, mcpDir;
   // `mcp` (pocket-claude addition): { mcpServers } for one run, loaded alone
   // (--strict-mcp-config), so no claude.ai connector comes with it. Paths in it
   // are as the sandbox sees them: the server's node_modules is /mcp/node_modules.
@@ -191,25 +220,13 @@ function runClaude({ prompt, kind = 'other', allowedTools = [], tools = null, im
     if (secrets) fs.writeFileSync(path.join(guardDir, 'secrets.json'), JSON.stringify(secrets), { mode: 0o600 });
     fs.mkdirSync(path.join(guardDir, 'log'));
   }
-  if (calendar) {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pocket-claude-cfg-'));
-    configCopy = path.join(tmpDir, 'claude.json');
-    writeConfigCopy(configCopy, allowedTools, mediaDir);
-    fs.chmodSync(configCopy, 0o600);
-
-    // A copy of the OAuth credentials in a writable ~/.claude, synced back
-    // after the run (see syncCredentials and sandbox.js).
-    credsDir = path.join(tmpDir, 'dot-claude');
-    fs.mkdirSync(credsDir, { mode: 0o700 });
-    credsOriginal = fs.readFileSync(CREDENTIALS, 'utf8');
-    fs.writeFileSync(path.join(credsDir, '.credentials.json'), credsOriginal, { mode: 0o600 });
-  }
+  if (calendar) home = connectorHome(allowedTools, mediaDir);
 
   // The sandbox gives claude a tmpfs HOME, so ~/.claude/settings.json is not
   // visible and its model/effort preferences do not apply. Pass them explicitly
   // or the run silently falls back to the default model.
   const args = [
-    ...sandboxArgs({ mediaDir, configCopy, credsDir, guardDir, mcpDir }),
+    ...sandboxArgs({ mediaDir, configCopy: home?.configCopy, credsDir: home?.credsDir, guardDir, mcpDir }),
     'claude',
     '-p',
     // The prompt goes on stdin: as an argument, a long one (a task review with
@@ -233,9 +250,9 @@ function runClaude({ prompt, kind = 'other', allowedTools = [], tools = null, im
       const spent = usage.fromStream(lines, kind, !error);
       if (spent) usage.record(spent);
       if (mcpDir) fs.rm(mcpDir, { recursive: true, force: true }, () => {});
-      if (tmpDir) {
-        syncCredentials(credsOriginal, path.join(credsDir, '.credentials.json'));
-        fs.rm(tmpDir, { recursive: true, force: true }, () => {});
+      if (home) {
+        home.sync();
+        home.remove();
       }
       let seen;
       if (guardDir) {
@@ -273,4 +290,4 @@ function runClaude({ prompt, kind = 'other', allowedTools = [], tools = null, im
   });
 }
 
-module.exports = { runClaude, authEvents, dateContext, CALENDAR_RULES, CALENDAR_TOOLS, TIMEZONE };
+module.exports = { runClaude, connectorHome, authEvents, AUTH_FAILED, dateContext, CALENDAR_RULES, CALENDAR_TOOLS, TIMEZONE };
