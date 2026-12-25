@@ -181,6 +181,8 @@ async function assist({ text, lang, source = 'voice', meeting = null, screen = n
     kind: 'voice helper',
     prompt: buildPrompt({ text, lang, source, meeting, screen }),
     allowedTools: ALLOWED_TOOLS,
+    // The owner is waiting for this answer, except for a meeting's action item.
+    ...(!meeting && { effort: process.env.PC_VOICE_EFFORT || 'medium' }),
     ...(screen && { tools: ['WebSearch'] }),
     images: screen?.image ? [{ mediaType: 'image/jpeg', data: screen.image }] : [],
     calendar: true,
