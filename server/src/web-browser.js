@@ -101,6 +101,22 @@ function startProxy() {
 const sessions = new Map();
 
 // → { id, cdp, unlock(), screenshot(), page(), close() }
+
+// Headless Chromium says "HeadlessChrome" in its user agent, and search
+// engines answer that with a "not a robot" check; this is the same browser's
+// ordinary one.
+let agent = null;
+function userAgent() {
+  if (!agent) {
+    let major = '159';
+    try {
+      major = /(\d+)\./.exec(require('child_process').execFileSync(CHROMIUM, ['--version'], { encoding: 'utf8', timeout: 10000 }))[1];
+    } catch {}
+    agent = `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
+  }
+  return agent;
+}
+
 async function open() {
   const { chromium } = require('playwright-core');
   const proxyPort = await startProxy();
@@ -110,7 +126,7 @@ async function open() {
     '--no-first-run', '--no-default-browser-check', '--disable-sync', '--disable-extensions', '--password-store=basic',
     `--proxy-server=http://127.0.0.1:${proxyPort}`, '--proxy-bypass-list=<-loopback>',
     '--force-webrtc-ip-handling-policy=disable_non_proxied_udp', '--disable-quic',
-    '--window-size=1280,900', '--lang=he-IL', 'about:blank',
+    '--window-size=1280,900', '--lang=he-IL', `--user-agent=${userAgent()}`, 'about:blank',
   ], { stdio: 'ignore' });
   const kill = () => {
     try {
