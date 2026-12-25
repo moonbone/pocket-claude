@@ -99,6 +99,10 @@ read-only tools only.
   that may have gone out anyway is marked `needsCheck` and needs `confirmRetry` to
   run again. It reaches the task
   list through `backend.js`.
+- **Connector** (`mcp.js`, `mcp-auth.js`, `google.js`): the task list as an MCP server
+  at `/pc/mcp`, for Claude's chats and voice calls. Own OAuth, Google sign-in, off
+  unless its three settings are in `.env`. What it leaves out, and why, is at the top of
+  `mcp.js`. Approved connections are in `data/mcp-grants/`.
 - **Home screen widget** (`tasks/TasksWidget.kt`), **meetings** (`meetings.js`),
   **Keep list** (`keep.js`), **coffee machine** (`home.js`), **watch app** (`android/wear`).
 
