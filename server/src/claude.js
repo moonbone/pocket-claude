@@ -175,7 +175,8 @@ function writeConfigCopy(target, allowedTools, mediaDir) {
 }
 
 // `kind` names the part of the server that runs it, for the usage log (usage.js).
-function runClaude({ prompt, kind = 'other', allowedTools = [], tools = null, images = [], mediaDir = null, calendar = false, guard = null, secrets = null, mcp = null, timeout = 120000 }) {
+// `effort`: for a run the owner is waiting on; without it, the app's setting.
+function runClaude({ prompt, kind = 'other', effort = null, allowedTools = [], tools = null, images = [], mediaDir = null, calendar = false, guard = null, secrets = null, mcp = null, timeout = 120000 }) {
   let tmpDir, configCopy, credsDir, credsOriginal, guardDir, mcpDir;
   // `mcp` (pocket-claude addition): { mcpServers } for one run, loaded alone
   // (--strict-mcp-config), so no claude.ai connector comes with it. Paths in it
@@ -219,7 +220,7 @@ function runClaude({ prompt, kind = 'other', allowedTools = [], tools = null, im
     '--output-format', 'stream-json', '--verbose',
     // Per kind, chosen in the app or the recommended one (claude-settings.js).
     '--model', claudeSettings.current(kind).model,
-    '--effort', claudeSettings.current(kind).effort,
+    '--effort', effort || claudeSettings.current(kind).effort,
   ];
   if (tools) args.push('--tools', tools.join(','));
   if (allowedTools.length) args.push('--allowedTools', ...allowedTools);
