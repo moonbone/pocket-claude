@@ -211,15 +211,20 @@ scroll, text, key }`), `POST .../human/continue`. A check during the ordering ru
 supported yet: that run fails and nothing is paid.
 
 **Secrets never reach a model.** The runs type placeholders
-(`{{card.number}}`, `{{ship.street}}`, `{{login.password}}`) and the guard hook
+(`{{card.number}}`, `{{login.password}}`) and the guard hook
 fills in the value as the call is made, and puts the placeholder back in its
 log (`tool-guard.js`, `secrets`). The values: the card from `PC_CARD_NUMBER`,
 `PC_CARD_EXP_MONTH`, `PC_CARD_EXP_YEAR`, `PC_CARD_CVV`, `PC_CARD_HOLDER`,
-`PC_CARD_HOLDER_ID`; shipping from `PC_SHIP_NAME`, `PC_SHIP_PHONE`,
-`PC_SHIP_EMAIL`, `PC_SHIP_STREET`, `PC_SHIP_CITY`, `PC_SHIP_ZIP`,
-`PC_SHIP_COUNTRY`; in `~/.config/pocket-claude/purchase.env` (mode 600, apart
+`PC_CARD_HOLDER_ID`, in `~/.config/pocket-claude/purchase.env` (mode 600, apart
 from the tokens and outside the repository; `PC_PURCHASE_ENV` to move it),
-which `beta.js` loads at start.
+which the server loads at start.
+
+**The owner's name, phone, email and address are not secrets** (the owner's
+choice, 2026-12-27). They come from `PC_SHIP_NAME`, `PC_SHIP_PHONE`,
+`PC_SHIP_EMAIL`, `PC_SHIP_STREET`, `PC_SHIP_CITY`, `PC_SHIP_ZIP` and
+`PC_SHIP_COUNTRY` in the same file, and go into the run's prompt as they are: it
+splits, translates and formats them for each shop's form, and never invents a
+missing part. As placeholders they could only be typed whole.
 
 Screenshots: `GET /agent/purchases/:id/shots/:name` (PNG/JPEG). Chrome must be
 open on the computer with the Claude extension connected.
