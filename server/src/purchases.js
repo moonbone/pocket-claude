@@ -31,9 +31,14 @@ const log = require('./logger');
 // differently and in its own language, and a run that can't see them can't fit
 // them to the fields.
 //
-// A shop the run needs to sign in to, or a code the shop sent, comes back to
-// the owner as a card of its own (`purchase_login`, `purchase_code`); the
-// answer starts the preparing again.
+// A shop the run needs to sign in to comes back to the owner as a card of its
+// own (`purchase_login`); the answer starts the preparing again.
+//
+// A code that was sent to the owner (by the shop, or by the card company while
+// paying), or an approval in their bank's app, can't wait for another run: the
+// page that asks for it belongs to this one. So the run itself waits, with the
+// tab open (owner-ask.js), while a card asks the owner (`purchase_code`,
+// `purchase_confirm`). The code goes into the page without the run seeing it.
 //
 // A bill from the inbox (agent.js, payBill) takes the same way: preparing
 // opens the payment link from the email (checked to be in it word for word)
@@ -41,7 +46,7 @@ const log = require('./logger');
 // the payment page isn't on the sender's domain.
 //
 // Status: preparing → ready (card waiting) → ordering → ordered | failed;
-// preparing → needs_login | needs_code → preparing; ready → dismissed.
+// preparing → needs_login → preparing; ready → dismissed.
 
 const purchases = new Store('purchases');
 const SHOTS = path.join(DATA_DIR, 'purchase-shots');
@@ -104,7 +109,6 @@ function secretsFor(p, { card }) {
   const login = p.bill ? null : logins()[p.host];
   return {
     ...(login && { 'login.username': login.username, 'login.password': login.password }),
-    ...(!p.bill && p.code && { 'login.code': p.code }),
     ...(card && fromEnv(CARD)),
   };
 }
@@ -148,6 +152,17 @@ const SHARED = [
   'braces) into the field it belongs to, and it is filled in as you type. You never see the',
   'value, and must never type a placeholder anywhere but its own field on the checkout or',
   'sign-in form. If a field shows the placeholder text itself after typing, say so and stop.',
+  '',
+  'If the shop, the card company or the bank asks for a code it sent the owner (SMS, email, app), or',
+  'for the owner to approve this in their own app, do not stop and do not close, reload or leave the',
+  'page: call ask_owner and wait for the answer, which can take minutes. Say in it who asks and',
+  'where the code went, as the page says. For a code, the answer tells you it is ready: type',
+  '{{owner.code}} into the code field (you never see the code itself) and confirm. If the code is',
+  'refused or expired, ask the page to send a new one and call ask_owner again. For an approval,',
+  'wait up to two minutes after the answer for the page to move on, and press its continue button',
+  'if it has one. The check may come from the card company, inside the page or at its own',
+  'address: that is expected. Ask only for a check on this purchase or on signing in to this shop,',
+  'and type the code nowhere else. If the owner does not answer or declines, stop and report "failed".',
   '',
   'If a page asks you to prove you are not a robot (reCAPTCHA, "I\'m not a robot", pick the images,',
   'a puzzle), never try to pass it or get around it, and do not reload or navigate away from it:',
@@ -216,10 +231,7 @@ function preparePrompt(p, secrets) {
     'where the next step is entering payment or placing the order.',
     '',
     '1. Open the shop. If you must sign in: use {{login.username}} and {{login.password}} if they',
-    '   are listed above; if they are not, stop with status "needs_login". If the shop asks for a',
-    '   code it sent (SMS or email): use {{login.code}} if listed, otherwise stop with status',
-    '   "needs_code" right there, leaving the page open (the next run continues in an open tab',
-    '   on the shop if there is one).',
+    '   are listed above; if they are not, stop with status "needs_login".',
     '2. Find what the request asks for. If it is unclear which product is meant, or it is not',
     '   available, stop with status "failed" and say why. Prefer the shop\'s own listing, the',
     '   cheapest option that clearly fits, and the default shipping.',
@@ -232,7 +244,7 @@ function preparePrompt(p, secrets) {
     '   total. Scroll as needed; take them last, at the end of the run.',
     '',
     'Reply with ONLY a JSON object, no code fence:',
-    '{"status": "ready|needs_login|needs_code|needs_human|failed", "items": [{"name": "...", "quantity": 1, "price": "..."}],',
+    '{"status": "ready|needs_login|needs_human|failed", "items": [{"name": "...", "quantity": 1, "price": "..."}],',
     ' "shipping": {"address": "...", "method": "...", "cost": "..."}, "total": "...", "currency": "ILS",',
     ' "checkoutUrl": "https://... the page to continue from", "message": "one or two sentences for the owner, in Hebrew"}',
     '',
@@ -291,7 +303,7 @@ const noPaths = (s) => String(s || '').replace(/\s*\([^()]*\/tmp\/[^()]*\)/g, ''
 
 function parsePrepared(raw) {
   const parsed = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1));
-  const status = ['ready', 'needs_login', 'needs_code', 'needs_human', 'failed'].includes(parsed.status) ? parsed.status : 'failed';
+  const status = ['ready', 'needs_login', 'needs_human', 'failed'].includes(parsed.status) ? parsed.status : 'failed';
   const items = (Array.isArray(parsed.items) ? parsed.items : []).slice(0, 30)
     .map((i) => ({ name: line(i?.name, 200), quantity: Number.isInteger(i?.quantity) ? i.quantity : 1, price: line(String(i?.price ?? ''), 40) }))
     .filter((i) => i.name);
@@ -377,6 +389,62 @@ const resumeNote = () => [
   '',
 ].join('\n');
 
+// --- A run waiting for the owner ---
+
+const ASK_WAIT_MS = 10 * 60000;
+const asks = new Map(); // card id → { purchaseId, answer({ text, code? }) }
+
+// ask_owner was called: a card, and a promise that settles on the owner's answer.
+function askOwner(id, { kind, message }) {
+  const p = purchases.get(id);
+  const said = noPaths(prompts.text(message, 400)).replace(/([^.!?])$/, '$1.');
+  const code = kind === 'code';
+  const total = p.status === 'ordering' && p.summary?.total ? ` התשלום: ${p.summary.total} ${p.summary.currency || ''}.` : '';
+  const card = agent.createAction({
+    kind: code ? 'purchase_code' : 'purchase_confirm',
+    title: code ? `צריך קוד אימות: ${p.host}` : `צריך אישור שלך: ${p.host}`,
+    why: `${said || (code ? 'נשלח אליך קוד אימות.' : 'צריך לאשר את התשלום באפליקציה של הבנק או של חברת האשראי.')}${total} הדף פתוח ומחכה לך עד 10 דקות.`,
+    taskId: p.taskId,
+    payload: { purchaseId: id, host: p.host, until: new Date(Date.now() + ASK_WAIT_MS).toISOString() },
+    urgent: true,
+  });
+  log.info(`purchase waits for the owner id=${id}`, `kind=${kind}`);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      closeAsk(card.id, 'לא התקבלה תשובה בזמן.');
+    }, ASK_WAIT_MS);
+    asks.set(card.id, { purchaseId: id, answer: (out) => { clearTimeout(timer); asks.delete(card.id); resolve(out); } });
+  });
+}
+
+// The card can't be answered any more; a run still waiting is told so.
+function closeAsk(cardId, why) {
+  asks.get(cardId)?.answer({ text: 'The owner did not answer in time. Stop here and report status "failed".' });
+  if (agent.actions.get(cardId)?.state === 'pending') agent.actions.update(cardId, { state: 'dismissed', error: why });
+}
+function closeAsks(purchaseId, why) {
+  for (const [cardId, a] of [...asks]) if (a.purchaseId === purchaseId) closeAsk(cardId, why);
+}
+
+function answerAsk(action, body) {
+  const waiting = asks.get(action.id);
+  if (!waiting) {
+    agent.actions.update(action.id, { state: 'dismissed', error: 'הקנייה כבר לא מחכה לתשובה.' });
+    return { error: 'the purchase is no longer waiting for this', code: 409 };
+  }
+  if (action.kind === 'purchase_confirm') {
+    waiting.answer({ text: 'The owner says they approved it. Wait for the page to move on, and continue.' });
+    return { action: agent.actions.update(action.id, { state: 'done', result: 'ממשיך אחרי האישור שלך.', error: null }) };
+  }
+  // Typed or pasted, maybe as "123-456" or with spaces.
+  const code = typeof body?.code === 'string' ? body.code.replace(/[\s-]/g, '') : '';
+  if (!/^[A-Za-z0-9]{3,12}$/.test(code)) return { error: 'the code is 3 to 12 letters or digits', code: 400 };
+  waiting.answer({ code, text: 'The code is ready. Type {{owner.code}} into the code field of this page and confirm.' });
+  return { action: agent.actions.update(action.id, { state: 'done', result: 'הקוד הועבר לדף. ממשיך.', error: null }) };
+}
+
+const isAsk = (action) => ['purchase_code', 'purchase_confirm'].includes(action.kind);
+
 async function prepare(id) {
   let p = purchases.get(id);
   busy = true;
@@ -385,7 +453,7 @@ async function prepare(id) {
   let seen = null;
   try {
     const prompt = (p.resumed ? resumeNote() : '') + preparePrompt(p, secrets);
-    const run = await runBrowser({ prompt, hosts: [p.host], secrets, timeout: 900000 });
+    const run = await runBrowser({ prompt, hosts: [p.host], secrets, timeout: 900000, onAsk: (ask) => askOwner(id, ask) });
     seen = run.guard;
     const r = parsePrepared(run.text);
     const refused = seen.calls.filter((c) => !c.allowed);
@@ -405,11 +473,11 @@ async function prepare(id) {
     seen = err.guard || null;
     fields = { status: 'failed', error: 'ההכנה נכשלה. ייתכן ש-Chrome במחשב סגור או שהתוסף של Claude לא מחובר.' };
   } finally {
+    closeAsks(id, 'הקנייה כבר לא מחכה לתשובה.');
     seen?.done();
     busy = false;
   }
-  // A code is good once.
-  p = purchases.update(id, { ...fields, code: null });
+  p = purchases.update(id, fields);
   log.info(`purchase prepared id=${id}`, `status=${p.status}`, `shots=${(p.shots || []).length}`);
 
   const title = p.bill ? `תשלום ל${p.bill.payee || p.host}` : `קנייה ב-${p.host}`;
@@ -440,8 +508,6 @@ async function prepare(id) {
       taskId: p.taskId,
       payload: { purchaseId: id, host: p.host },
     });
-  } else if (p.status === 'needs_code') {
-    agent.createAction({ kind: 'purchase_code', title, why: p.summary?.message || `${p.host} שלח קוד אימות. מה הקוד?`, taskId: p.taskId, payload: { purchaseId: id, host: p.host } });
   } else {
     // A bill the page wouldn't let the browser through (a CAPTCHA, say): the owner finishes it
     // by hand, so the message carries what they need: the page and the numbers to enter.
@@ -459,7 +525,7 @@ async function order(id, action) {
   let fields;
   let seen = null;
   try {
-    const run = await runBrowser({ prompt: orderPrompt(p, secrets), hosts: [p.host], secrets, timeout: 900000 });
+    const run = await runBrowser({ prompt: orderPrompt(p, secrets), hosts: [p.host], secrets, timeout: 900000, onAsk: (ask) => askOwner(id, ask) });
     seen = run.guard;
     const r = parseOrdered(run.text);
     const orderShots = keepShots(p, seen, 'order');
@@ -476,6 +542,7 @@ async function order(id, action) {
     const paid = !seen || cardTyped(seen);
     fields = { status: 'failed', needsCheck: paid, error: paid ? 'ההזמנה נקטעה אחרי שהוזנו פרטי הכרטיס. ייתכן שבוצעה: כדאי לבדוק באתר.' : 'ההזמנה נכשלה לפני התשלום.' };
   } finally {
+    closeAsks(id, 'הקנייה כבר לא מחכה לתשובה.');
     seen?.done();
     busy = false;
   }
@@ -502,6 +569,8 @@ const cardTyped = (seen) => seen.calls.some((c) => c.allowed && JSON.stringify(c
 function approve(action, body) {
   const p = purchases.get(action.payload?.purchaseId);
   if (!p) return { error: 'the purchase is gone', code: 404 };
+  // An answer to the run that is going on, so before the busy check.
+  if (isAsk(action)) return answerAsk(action, body);
   if (busy) return { error: 'another purchase run is going on', code: 409 };
 
   if (action.kind === 'purchase_login' && body?.onePasswordLink) {
@@ -519,13 +588,6 @@ function approve(action, body) {
     purchases.update(p.id, { status: 'preparing' });
     prepare(p.id);
     return { action: agent.actions.update(action.id, { state: 'done', result: 'נשמר. ממשיך להכין את הקנייה.', error: null }) };
-  }
-  if (action.kind === 'purchase_code') {
-    const code = typeof body?.code === 'string' ? body.code.trim().slice(0, 20) : '';
-    if (!code) return { error: 'the code is needed', code: 400 };
-    purchases.update(p.id, { status: 'preparing', code });
-    prepare(p.id);
-    return { action: agent.actions.update(action.id, { state: 'done', result: 'ממשיך עם הקוד.', error: null }) };
   }
   // purchase
   if (!['ready', 'failed'].includes(p.status)) return { error: `the purchase is ${p.status}`, code: 409 };
@@ -592,8 +654,12 @@ function loginLinkFromMessage(link) {
 }
 
 function dismiss(action) {
+  if (isAsk(action)) {
+    asks.get(action.id)?.answer({ text: 'The owner declined. Do not confirm anything; stop here and report status "failed".' });
+    return;
+  }
   const p = purchases.get(action.payload?.purchaseId);
-  if (p && ['ready', 'needs_login', 'needs_code', 'needs_human', 'failed'].includes(p.status)) {
+  if (p && ['ready', 'needs_login', 'needs_human', 'failed'].includes(p.status)) {
     purchases.update(p.id, { status: 'dismissed' });
     if (p.human) humanCheck.end(p.id);
   }
@@ -648,4 +714,7 @@ function history() {
     .map(publicPurchase);
 }
 
-module.exports = { loginLinkFromMessage, start, approve, dismiss, humanScreen, humanAct, humanContinue, shotPath, history, knownHosts, cardReady, hasThread, publicPurchase, purchases, HOST };
+// Something is going on in the browser now: the phone watches closely while it is.
+const running = () => purchases.list().some((p) => ['preparing', 'ordering'].includes(p.status));
+
+module.exports = { running, loginLinkFromMessage, start, approve, dismiss, humanScreen, humanAct, humanContinue, shotPath, history, knownHosts, cardReady, hasThread, publicPurchase, purchases, HOST };

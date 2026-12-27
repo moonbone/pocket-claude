@@ -19,6 +19,8 @@ const { execFile } = require('child_process');
 
 const CHROME = 'mcp__claude-in-chrome__';
 const HOOK = path.join(__dirname, 'tool-guard.js');
+const ASK = path.join(__dirname, 'owner-ask.js');
+const ASK_TOOL = 'mcp__owner__ask_owner';
 
 // Not: javascript_tool (it could read any field and send it anywhere),
 // file_upload and upload_image (nothing of the owner's to upload), the
@@ -62,22 +64,37 @@ function readLog(dir) {
 }
 
 // `hosts`: the shop's host(s). `secrets`: { name: value } for {{name}}.
-function runBrowser({ prompt, hosts, secrets = {}, timeout = 900000 }) {
+// `onAsk({ kind, message })` gives the run the ask_owner tool (owner-ask.js): it
+// resolves to { text, code? } whenever the owner answers. `text` is what the run
+// reads; `code` it never sees, only {{owner.code}}, filled in like the other
+// secrets. The run's timeout doesn't count the time spent waiting for an answer.
+function runBrowser({ prompt, hosts, secrets = {}, timeout = 900000, onAsk = null }) {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'pocket-claude-browser-'));
   const guardDir = path.join(work, 'guard');
   const logDir = path.join(guardDir, 'log');
   fs.mkdirSync(logDir, { recursive: true });
-  fs.writeFileSync(path.join(guardDir, 'rules.json'), JSON.stringify(rulesFor(hosts)));
-  fs.writeFileSync(path.join(guardDir, 'secrets.json'), JSON.stringify(secrets), { mode: 0o600 });
+  const askDir = path.join(work, 'ask');
+  fs.mkdirSync(askDir);
+  fs.writeFileSync(path.join(guardDir, 'rules.json'), JSON.stringify({ ...rulesFor(hosts), ...(onAsk && { [ASK_TOOL]: {} }) }));
+  const known = { ...secrets };
+  // Whole at every moment: the hook may be reading it.
+  const writeSecrets = () => {
+    const tmp = path.join(guardDir, 'secrets.tmp');
+    fs.writeFileSync(tmp, JSON.stringify(known), { mode: 0o600 });
+    fs.renameSync(tmp, path.join(guardDir, 'secrets.json'));
+  };
+  writeSecrets();
   const hook = [{ matcher: '', hooks: [{ type: 'command', command: `"${process.execPath}" "${HOOK}"` }] }];
   const settings = { hooks: { SessionStart: hook, PreToolUse: hook, PostToolUse: hook, PostToolUseFailure: hook } };
   const allowed = [...PAGE_TOOLS, ...URL_TOOLS, ...TYPING_TOOLS, 'browser_batch'].map((t) => CHROME + t);
+  if (onAsk) allowed.push(ASK_TOOL);
   const args = [
     '-p', prompt,
     '--output-format', 'json',
     '--restricted',
     '--tools', '',
     '--strict-mcp-config',
+    ...(onAsk ? ['--mcp-config', JSON.stringify({ mcpServers: { owner: { command: process.execPath, args: [ASK], env: { PC_ASK_DIR: askDir } } } })] : []),
     '--chrome',
     '--permission-mode', 'dontAsk',
     '--allowedTools', ...allowed,
@@ -90,12 +107,12 @@ function runBrowser({ prompt, hosts, secrets = {}, timeout = 900000 }) {
   return new Promise((resolve, reject) => {
     const child = execFile('claude', args, {
       cwd: work,
-      timeout,
       maxBuffer: 20 * 1024 * 1024,
       // Not the server's environment: POCKET_TOKEN and the card stay out of it.
       // The hook finds its rules, secrets and log by PC_GUARD_DIR.
-      env: { HOME: process.env.HOME, PATH: process.env.PATH, LANG: 'en_US.UTF-8', PC_GUARD_DIR: guardDir },
+      env: { HOME: process.env.HOME, PATH: process.env.PATH, LANG: 'en_US.UTF-8', PC_GUARD_DIR: guardDir, MCP_TOOL_TIMEOUT: '3600000' },
     }, (error, stdout, stderr) => {
+      clearInterval(tick);
       // The secrets go first: nothing after the run needs them.
       fs.rmSync(path.join(guardDir, 'secrets.json'), { force: true });
       const seen = { ...readLog(logDir), done };
@@ -120,6 +137,35 @@ function runBrowser({ prompt, hosts, secrets = {}, timeout = 900000 }) {
       resolve({ text: String(result.result).trim(), guard: seen });
     });
     child.stdin.end();
+
+    let left = timeout;
+    let waiting = 0;
+    let next = 0;
+    const tick = setInterval(() => {
+      if (!waiting && (left -= 1000) <= 0) return child.kill('SIGTERM');
+      let ask;
+      try {
+        ask = JSON.parse(fs.readFileSync(path.join(askDir, `ask-${next}.json`), 'utf8'));
+      } catch {
+        return;
+      }
+      const n = next++;
+      waiting += 1;
+      Promise.resolve().then(() => onAsk(ask)).catch((err) => {
+        require('./logger').error('asking the owner failed', err);
+        return { text: 'The owner could not be asked. Stop and report.' };
+      }).then(({ text, code }) => {
+        waiting -= 1;
+        if (child.exitCode !== null || child.signalCode) return;
+        if (code) {
+          known['owner.code'] = code;
+          writeSecrets();
+        }
+        const tmp = path.join(askDir, `answer-${n}.tmp`);
+        fs.writeFileSync(tmp, JSON.stringify({ text }));
+        fs.renameSync(tmp, path.join(askDir, `answer-${n}.json`));
+      });
+    }, 1000);
   });
 }
 

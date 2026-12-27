@@ -37,21 +37,23 @@ class AgentSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
         /**
          * One sync, from the schedule or from [AgentRunWorker] after a voice request the agent
          * answers. The lock keeps two of them from both reading the same stored seq and notifying
-         * the same items twice.
+         * the same items twice. Returns whether a purchase is going on, null when the server wasn't
+         * asked or didn't answer; [watch] then starts [PurchaseWatchWorker] for it.
          */
-        suspend fun sync(context: Context) = lock.withLock {
+        suspend fun sync(context: Context, watch: Boolean = true): Boolean? = lock.withLock {
             val prefs = Prefs(context)
             if (!prefs.agentNotifications) {
                 ReminderAlarms.sync(context, emptyList())
                 PlaceFences.sync(context, emptyList(), emptyList())
-                return@withLock
+                return@withLock null
             }
             val state = try {
                 withContext(Dispatchers.IO) { Api(context).agentBlocking(prefs.agentSeq.takeIf { it >= 0 }) }
             } catch (e: IOException) {
                 // Offline, no day pass, or a server without the agent (404): the next run tries again.
-                return@withLock
+                return@withLock null
             }
+            if (watch && state.purchaseRunning) PurchaseWatchWorker.ensure(context)
             ReminderAlarms.sync(context, state.reminders)
             syncPlaces(context, state)
 
@@ -60,7 +62,7 @@ class AgentSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
             // First sync ever, or the server's data started over: nothing counts as new.
             if (seen < 0 || state.seq < seen) {
                 prefs.agentSeq = state.seq
-                return@withLock
+                return@withLock state.purchaseRunning
             }
             val fresh = state.feed.filter { it.seq > seen && it.notify }
             val now = System.currentTimeMillis()
@@ -70,16 +72,19 @@ class AgentSyncWorker(context: Context, params: WorkerParameters) : CoroutineWor
                 val id = item.reminderId ?: item.id
                 if (AgentNotifier.claimReminder(context, id) && !late) AgentNotifier.reminder(context, id, item.text.orEmpty())
             }
-            // An answer to what the owner just asked is wanted now, night or not; the rest waits
+            // An answer to what the owner just asked, or a question that can't wait (a code while
+            // paying), is wanted now, night or not; the rest waits
             // for the morning. Claimed like a reminder, so the morning sync doesn't ring it again.
-            val answered = { item: FeedItem -> item.kind == "reply" && AgentNotifier.reminderNotified(context, "reply-${item.seq}") }
+            val wantedNow = { item: FeedItem -> item.kind == "reply" || item.urgent }
+            val answered = { item: FeedItem -> wantedNow(item) && AgentNotifier.reminderNotified(context, "reply-${item.seq}") }
             if (!TaskReviewWorker.awake()) {
-                val answers = fresh.filter { it.kind == "reply" && AgentNotifier.claimReminder(context, "reply-${it.seq}") }
+                val answers = fresh.filter { wantedNow(it) && AgentNotifier.claimReminder(context, "reply-${it.seq}") }
                 if (!AgentNotifier.screenVisible) AgentNotifier.items(context, answers)
-                return@withLock
+                return@withLock state.purchaseRunning
             }
             if (!AgentNotifier.screenVisible) AgentNotifier.items(context, fresh.filter { it.kind != "reminder" && !answered(it) })
             prefs.agentSeq = maxOf(prefs.agentSeq, state.seq)
+            state.purchaseRunning
         }
 
         /**

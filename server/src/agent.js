@@ -132,18 +132,19 @@ const sortedFeed = () => [...feed.items.values()].sort((a, b) => a.seq - b.seq);
 // (voice.js). `quickPart` on a spoken message is the part the quick helper
 // does, so the cycle leaves it alone; `handled: 'quick'` marks a spoken
 // request that went to the quick helper only, which no cycle answers.
-function addFeed({ kind, title = '', text = '', taskId = null, actionId = null, reminderId = null, notify = false, via = null, quickPart = null, handled = null }) {
+// `urgent`: something is waiting for the owner right now, so the phone notifies at night too.
+function addFeed({ kind, title = '', text = '', taskId = null, actionId = null, reminderId = null, notify = false, urgent = false, via = null, quickPart = null, handled = null }) {
   const seq = getState().seq + 1;
   state.update(STATE, { seq });
   return feed.create({
     seq, at: new Date().toISOString(), kind, title, text, taskId, actionId, reminderId, notify,
-    ...(via && { via }), ...(quickPart && { quickPart }), ...(handled && { handled }),
+    ...(urgent && { urgent }), ...(via && { via }), ...(quickPart && { quickPart }), ...(handled && { handled }),
   });
 }
 
 const publicFeed = (i) => ({
   id: i.id, seq: i.seq, at: i.at, kind: i.kind, title: i.title, text: i.text,
-  taskId: i.taskId, actionId: i.actionId, reminderId: i.reminderId, notify: i.notify, via: i.via || null,
+  taskId: i.taskId, actionId: i.actionId, reminderId: i.reminderId, notify: i.notify, urgent: i.urgent === true, via: i.via || null,
 });
 
 // The owner messages a cycle hasn't answered yet. A spoken request the quick
@@ -243,9 +244,9 @@ const sameAction = (a, b) => a.kind === b.kind && JSON.stringify(a.payload) === 
 // among them: it can be approved again, and must not be proposed a second time.
 const openActions = () => actions.list().reverse().filter((a) => ['pending', 'running', 'failed'].includes(a.state));
 
-function createAction({ kind, title, why, taskId, payload }) {
+function createAction({ kind, title, why, taskId, payload, urgent = false }) {
   const action = actions.create({ at: new Date().toISOString(), kind, title, why, state: 'pending', taskId, payload, result: null, error: null, needsCheck: false });
-  addFeed({ kind: 'action', title, text: why, taskId, actionId: action.id, notify: true });
+  addFeed({ kind: 'action', title, text: why, taskId, actionId: action.id, notify: true, urgent });
   log.info(`agent action proposed id=${action.id}`, `kind=${kind}`);
   return action;
 }
@@ -982,6 +983,7 @@ function status(since) {
     lastRun: last ? last.created : null,
     nextRun: st.enabled ? nextSlot(new Date()).toISOString() : null,
     seq: st.seq,
+    purchaseRunning: require('./purchases').running(),
     feed: items.map(publicFeed),
     actions: openActions().map(publicAction),
     reminders: scheduledReminders().map(publicReminder),

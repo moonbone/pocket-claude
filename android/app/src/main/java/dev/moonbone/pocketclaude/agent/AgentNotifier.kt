@@ -106,10 +106,28 @@ object AgentNotifier {
     }
 
     /** New feed items the agent flagged; each its own notification, or one summary for many. */
-    fun items(context: Context, items: List<FeedItem>) {
-        if (items.isEmpty() || !allowed(context)) return
+    fun items(context: Context, all: List<FeedItem>) {
+        if (all.isEmpty() || !allowed(context)) return
         channels(context)
         val manager = NotificationManagerCompat.from(context)
+        // Waiting for the owner right now: always its own, and it peeks, like a reminder.
+        val (urgent, items) = all.partition { it.urgent }
+        for (item in urgent) {
+            val text = item.text.orEmpty()
+            val notification = NotificationCompat.Builder(context, CHANNEL_REMINDERS)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setContentTitle(item.title.orEmpty())
+                .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setContentIntent(openAssistant(context))
+                .setAutoCancel(true)
+                // The page in the browser gives up after this long.
+                .setTimeoutAfter(10 * 60_000L)
+                .build()
+            manager.notify(TAG, item.seq.toInt(), notification)
+        }
+        if (items.isEmpty()) return
         if (items.size <= MAX_SEPARATE) {
             for (item in items) {
                 val (title, text) = describe(item)

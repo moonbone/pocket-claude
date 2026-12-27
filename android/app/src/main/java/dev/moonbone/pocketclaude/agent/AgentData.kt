@@ -21,6 +21,8 @@ import java.util.Locale
 data class AgentState(
     val enabled: Boolean = false,
     val running: Boolean = false,
+    /** A purchase is being prepared or paid in the browser; it may need the owner at any moment. */
+    val purchaseRunning: Boolean = false,
     val lastRun: String? = null,
     val nextRun: String? = null,
     /** The highest seq on the server; the next refresh asks `since` it. */
@@ -51,6 +53,8 @@ data class FeedItem(
     val actionId: String? = null,
     val reminderId: String? = null,
     val notify: Boolean = false,
+    /** Something waits for the owner right now (a code while paying): notified at once, at night too. */
+    val urgent: Boolean = false,
 )
 
 /** Something that leaves the machine (mail, a calendar change), waiting for the owner's approval. */
@@ -58,7 +62,7 @@ data class FeedItem(
 data class AgentAction(
     val id: String = "",
     val at: String? = null,
-    /** email, email_reply, event, event_update, purchase, purchase_login, purchase_code or purchase_human. */
+    /** email, email_reply, event, event_update, purchase, purchase_login, purchase_code, purchase_confirm or purchase_human. */
     val kind: String = "",
     val title: String? = null,
     val why: String? = null,

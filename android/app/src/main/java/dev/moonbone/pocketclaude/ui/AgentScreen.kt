@@ -99,6 +99,7 @@ import dev.moonbone.pocketclaude.agent.ApproveEdit
 import dev.moonbone.pocketclaude.agent.FeedItem
 import dev.moonbone.pocketclaude.agent.PlaceFences
 import dev.moonbone.pocketclaude.agent.Places
+import dev.moonbone.pocketclaude.agent.PurchaseWatchWorker
 import dev.moonbone.pocketclaude.agent.ReminderAlarms
 import dev.moonbone.pocketclaude.agent.calendarSpan
 import dev.moonbone.pocketclaude.agent.calendarTime
@@ -214,7 +215,7 @@ fun AgentScreen(onOpenTask: (String) -> Unit) {
 
     fun busyNow(): Boolean {
         val st = s
-        return run != null || st?.running == true || st?.actions?.any { it.state == "running" } == true ||
+        return run != null || st?.running == true || st?.purchaseRunning == true || st?.actions?.any { it.state == "running" } == true ||
             AgentUi.tracked.values.any { it.state == "running" }
     }
 
@@ -246,6 +247,8 @@ fun AgentScreen(onOpenTask: (String) -> Unit) {
                     }
                     while (true) {
                         AgentStore.refresh(context)
+                        // It goes on notifying after the owner leaves this screen.
+                        if (AgentStore.state.value?.purchaseRunning == true) PurchaseWatchWorker.ensure(context)
                         val wait = when {
                             AgentStore.noAgent.value -> 5 * 60_000L
                             busyNow() -> 4000L
@@ -296,6 +299,8 @@ fun AgentScreen(onOpenTask: (String) -> Unit) {
         scope.launch {
             try {
                 AgentUi.tracked[a.id] = api.approveAgentAction(a.id, edit)
+                // Paying may stop for a code, and the owner may be out of the app by then.
+                if (a.kind.startsWith("purchase")) PurchaseWatchWorker.ensure(context)
             } catch (e: Exception) {
                 actionErrors[a.id] = when ((e as? ApiException)?.code) {
                     429 -> "Today's limit of executed actions is reached. ${e.message}"
@@ -601,6 +606,7 @@ private fun ActionCard(
         "purchase" -> Triple(Icons.Default.ShoppingCart, if (a.payload["bill"] != null) "Pay a bill" else "Buy online", "Approve & pay")
         "purchase_login" -> Triple(Icons.AutoMirrored.Filled.Login, "Sign in to a shop", "Save & continue")
         "purchase_code" -> Triple(Icons.Default.Password, "Verification code", "Send code")
+        "purchase_confirm" -> Triple(Icons.Default.Password, "Approve in your bank's app", "I approved it")
         "purchase_human" -> Triple(Icons.Default.Shield, "Verify you're human", "Open the page")
         "browser_submit" -> Triple(Icons.Default.Language, "Send a form", "Approve & send")
         "routine" -> Triple(Icons.Default.Repeat, "משימה קבועה", "אשר")
@@ -749,8 +755,9 @@ private fun ActionCard(
                 "purchase_code" -> if (a.approvable) {
                     PurchaseCodeField(host, code, editable) { code = it }
                 } else {
-                    Text("$host sent a verification code", style = MaterialTheme.typography.titleSmall)
+                    Text("Verification code for $host", style = MaterialTheme.typography.titleSmall)
                 }
+                "purchase_confirm" -> Text(host, style = MaterialTheme.typography.titleSmall)
                 // Nothing to read out: the page itself is the question, and it opens from the button.
                 "purchase_human" -> Text(host, style = MaterialTheme.typography.headlineSmall)
                 // The whole text goes in as it reads here, plain text.

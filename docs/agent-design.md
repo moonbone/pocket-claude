@@ -150,9 +150,9 @@ sender's domain. The preparing run gets only the payer's name, email and
 phone. Once per email thread.
 
 A shop that wants the owner's account gives a `purchase_login` card (approve
-with `{ "username", "password" }`, kept in `data/shop-logins.json`, mode 600),
-one that sent a code a `purchase_code` card (approve with `{ "code" }`); either
-starts preparing again.
+with `{ "username", "password" }`, kept in `data/shop-logins.json`, mode 600)
+and starts preparing again. A code the shop sends is asked for while the run
+waits (see below).
 
 **Memory on the owner's word.** Besides adding entries, a cycle that answers the
 owner can rewrite or delete one (`memoryChanges` in the plan, by the entry's id), only
@@ -209,6 +209,18 @@ Enter/Tab/Backspace; nothing is stored. Routes: `GET /agent/purchases/:id/human/
 (JPEG, `X-Shot-Width`/`X-Shot-Height`), `POST .../human/act` (`{ clicks: [{x, y}] in 0..1,
 scroll, text, key }`), `POST .../human/continue`. A check during the ordering run is not
 supported yet: that run fails and nothing is paid.
+
+**A code or an approval in the middle.** The card company often sends a code
+while paying, and the page that asks for it lives only in that run's tab. So a
+purchase run has one more tool, `ask_owner` (`owner-ask.js`, a small MCP server
+that `browser.js` starts), and calling it holds the run, with the tab open,
+until the owner answers. The server shows a card, `purchase_code` or
+`purchase_confirm` (an approval in the bank's app), up to 10 minutes, and the
+wait isn't counted in the run's timeout. The code joins the run's secrets as
+`{{owner.code}}`: the run never sees it and nothing stores it. A dismissed card
+or no answer tells the run to stop. The feed item is `urgent`, and `GET /agent`
+has `purchaseRunning`: while it's true the phone asks every 5 seconds
+(`PurchaseWatchWorker`) and notifies at once, at night too.
 
 **Secrets never reach a model.** The runs type placeholders
 (`{{card.number}}`, `{{login.password}}`) and the guard hook

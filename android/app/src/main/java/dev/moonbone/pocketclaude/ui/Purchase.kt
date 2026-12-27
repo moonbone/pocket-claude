@@ -234,7 +234,7 @@ internal fun PurchaseLoginFields(
 
 @Composable
 internal fun PurchaseCodeField(host: String, code: String, enabled: Boolean, onCode: (String) -> Unit) {
-    Text("$host sent a verification code", style = MaterialTheme.typography.titleSmall)
+    Text("Verification code for $host", style = MaterialTheme.typography.titleSmall)
     OutlinedTextField(
         value = code,
         onValueChange = onCode,
