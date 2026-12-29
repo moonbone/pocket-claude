@@ -26,6 +26,8 @@ and what's easy to get wrong.
 ## Claude runs (server/src/claude.js)
 
 Every Claude call is `runClaude()`: `claude -p` inside a bwrap sandbox (`sandbox.js`).
+The one exception is the chat on a task: `chat-session.js` keeps the same `claude -p`, in
+the same sandbox, open between messages (stream-json in and out, as the Agent SDK does).
 
 - `tools` is the built-in tool set (`[]` = none); `allowedTools` is what may run
   without asking. In `-p` mode anything not allowed is denied silently, so a
@@ -82,7 +84,10 @@ read-only tools only.
 
 - **Tasks** (`tasks.js`, `ui/TasksScreen.kt`): todo/doing/done, an hourly review
   (phone `TaskReviewWorker`, 08:00–21:00) that writes a suggestion per task and
-  maybe a notification, and a per-task conversation (`postMessage` → `runReply`).
+  maybe a notification, and a per-task chat (`postMessage` → `runReply`). A chat's
+  session is started by `POST /tasks/:id/open`, closed after 15 idle minutes, and at most
+  two stay open; the phone follows the answer on `GET /tasks/:id/stream` and falls back to
+  polling. The log line `task reply done` has the times (`warm`, `first`, `all`).
   Links in messages and notes are tappable (`linkified()`, also bare domains like
   `gov.il`), and text is selectable for copying.
 - **Tasks from the inbox** (`inbox.js`, `ui/InboxScreen.kt`, `tasks/InboxScanWorker.kt`):
