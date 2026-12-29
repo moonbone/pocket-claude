@@ -75,6 +75,7 @@
         <!-- Share → Pocket Claude: a photo of a handwritten list, added to a Google Keep note. -->
         <activity
             android:name=".keep.KeepShareActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
             android:exported="true"
             android:label="@string/keep_share_label"
             android:excludeFromRecents="true"

@@ -3,6 +3,8 @@ package dev.moonbone.pocketclaude.keep
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -10,11 +12,16 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -38,6 +45,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import dev.moonbone.pocketclaude.Api
 import dev.moonbone.pocketclaude.KeepList
@@ -51,7 +65,7 @@ import java.io.IOException
 
 /**
  * Share a photo of a handwritten list to Pocket Claude: Claude reads the items, the owner sees
- * them here and unticks any it got wrong, and only "Add to Keep" sends them on. Adding takes a
+ * them here next to the photo and unticks any it got wrong, and only "Add to Keep" sends them on. Adding takes a
  * few minutes on the computer, so [KeepAddWorker] waits for it and notifies.
  */
 class KeepShareActivity : ComponentActivity() {
@@ -72,8 +86,8 @@ class KeepShareActivity : ComponentActivity() {
         else @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_STREAM)
     }
 
-    /** A JPEG at most [MAX_SIDE] px on its long side: plenty for handwriting, and small to send. */
-    private fun loadJpeg(uri: Uri): ByteArray {
+    /** The photo, upright and small enough to show and send: plenty for handwriting. */
+    private fun loadPhoto(uri: Uri): Bitmap {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
         var sample = 1
@@ -81,13 +95,31 @@ class KeepShareActivity : ComponentActivity() {
         val bitmap = contentResolver.openInputStream(uri)?.use {
             BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
         } ?: throw IOException("Couldn't open the photo")
-        return ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
+        // A camera saves the picture as the sensor saw it and notes the turn in EXIF, which
+        // BitmapFactory ignores and the JPEG we send wouldn't have.
+        val degrees = when (
+            runCatching {
+                contentResolver.openInputStream(uri)?.use {
+                    ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+                }
+            }.getOrNull()
+        ) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+            else -> return bitmap
+        }
+        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { postRotate(degrees) }, true)
     }
+
+    private fun jpeg(photo: Bitmap): ByteArray =
+        ByteArrayOutputStream().also { photo.compress(Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
 
     @Composable
     private fun KeepShare(uri: Uri) {
         val api = remember { Api(this) }
         val scope = rememberCoroutineScope()
+        var photo by remember { mutableStateOf<Bitmap?>(null) }
         var list by remember { mutableStateOf<KeepList?>(null) }
         var error by remember { mutableStateOf<String?>(null) }
         var sending by remember { mutableStateOf(false) }
@@ -95,7 +127,9 @@ class KeepShareActivity : ComponentActivity() {
 
         LaunchedEffect(uri) {
             try {
-                var current = api.uploadKeepPhoto(withContext(Dispatchers.IO) { loadJpeg(uri) })
+                val loaded = withContext(Dispatchers.IO) { loadPhoto(uri) }
+                photo = loaded
+                var current = api.uploadKeepPhoto(withContext(Dispatchers.IO) { jpeg(loaded) })
                 val deadline = System.currentTimeMillis() + 4 * 60_000
                 while (current.status == "reading" && System.currentTimeMillis() < deadline) {
                     delay(2000)
@@ -107,74 +141,126 @@ class KeepShareActivity : ComponentActivity() {
             }
         }
 
-        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            val shown = list
-            Text(if (shown != null) "Add to “${shown.note}” in Keep" else "Photo to Keep", style = MaterialTheme.typography.titleLarge)
-            when {
-                error != null -> {
-                    Text(error!!, style = MaterialTheme.typography.bodyMedium)
-                    OutlinedButton(onClick = { finish() }) { Text("Close") }
-                }
-                shown == null -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    CircularProgressIndicator()
-                    Text("Claude is reading the list…")
-                }
-                else -> {
-                    Text("Untick anything Claude read wrong.", style = MaterialTheme.typography.bodyMedium)
-                    LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(vertical = 4.dp)) {
-                        itemsIndexed(shown.items) { i, item ->
-                            val ticked = i !in unticked
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth().clickable { if (ticked) unticked += i else unticked -= i },
-                            ) {
-                                Checkbox(checked = ticked, onCheckedChange = null, modifier = Modifier.padding(12.dp))
-                                Column {
-                                    Text(item, style = MaterialTheme.typography.bodyLarge)
-                                    if (item in shown.unsure) {
-                                        Text("Not sure of the handwriting", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        val content: @Composable (Modifier) -> Unit = { modifier ->
+            Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val shown = list
+                Text(if (shown != null) "Add to “${shown.note}” in Keep" else "Photo to Keep", style = MaterialTheme.typography.titleLarge)
+                when {
+                    error != null -> {
+                        Text(error!!, style = MaterialTheme.typography.bodyMedium)
+                        OutlinedButton(onClick = { finish() }) { Text("Close") }
+                    }
+                    shown == null -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        CircularProgressIndicator()
+                        Text("Claude is reading the list…")
+                    }
+                    else -> {
+                        Text("Untick anything Claude read wrong.", style = MaterialTheme.typography.bodyMedium)
+                        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(vertical = 4.dp)) {
+                            itemsIndexed(shown.items) { i, item ->
+                                val ticked = i !in unticked
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth().clickable { if (ticked) unticked += i else unticked -= i },
+                                ) {
+                                    Checkbox(checked = ticked, onCheckedChange = null, modifier = Modifier.padding(12.dp))
+                                    Column {
+                                        Text(item, style = MaterialTheme.typography.bodyLarge)
+                                        if (item in shown.unsure) {
+                                            Text("Not sure of the handwriting", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
-                    if (shown.crossedOut.isNotEmpty()) {
-                        Text("Left out (crossed out): ${shown.crossedOut.joinToString(", ")}", style = MaterialTheme.typography.bodySmall)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            enabled = !sending && unticked.size < shown.items.size,
-                            onClick = {
-                                sending = true
-                                scope.launch {
-                                    try {
-                                        api.approveKeepList(shown.id, unticked.toList())
-                                        KeepAddWorker.start(this@KeepShareActivity, shown.id)
-                                        Toast.makeText(this@KeepShareActivity, "Adding to Keep. You'll get a notification.", Toast.LENGTH_LONG).show()
-                                        finish()
-                                    } catch (e: Exception) {
-                                        error = e.message ?: e.toString()
-                                        sending = false
+                        if (shown.crossedOut.isNotEmpty()) {
+                            Text("Left out (crossed out): ${shown.crossedOut.joinToString(", ")}", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                enabled = !sending && unticked.size < shown.items.size,
+                                onClick = {
+                                    sending = true
+                                    scope.launch {
+                                        try {
+                                            api.approveKeepList(shown.id, unticked.toList())
+                                            KeepAddWorker.start(this@KeepShareActivity, shown.id)
+                                            Toast.makeText(this@KeepShareActivity, "Adding to Keep. You'll get a notification.", Toast.LENGTH_LONG).show()
+                                            finish()
+                                        } catch (e: Exception) {
+                                            error = e.message ?: e.toString()
+                                            sending = false
+                                        }
                                     }
-                                }
-                            },
-                        ) { Text("Add to Keep") }
-                        OutlinedButton(
-                            enabled = !sending,
-                            onClick = {
-                                scope.launch {
-                                    runCatching { api.dismissKeepList(shown.id) }
-                                    finish()
-                                }
-                            },
-                        ) { Text("Cancel") }
+                                },
+                            ) { Text("Add to Keep") }
+                            OutlinedButton(
+                                enabled = !sending,
+                                onClick = {
+                                    scope.launch {
+                                        runCatching { api.dismissKeepList(shown.id) }
+                                        finish()
+                                    }
+                                },
+                            ) { Text("Cancel") }
+                        }
                     }
+                }
+            }
+        }
+        BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
+            val shot = photo
+            when {
+                shot == null -> content(Modifier.fillMaxSize())
+                maxWidth > maxHeight -> Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    ZoomablePhoto(shot, Modifier.weight(1f).fillMaxHeight())
+                    content(Modifier.weight(1f).fillMaxHeight())
+                }
+                else -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    ZoomablePhoto(shot, Modifier.weight(2f).fillMaxWidth())
+                    content(Modifier.weight(3f).fillMaxWidth())
                 }
             }
         }
     }
 
+    /** The photo, whole at first; pinch or double-tap to read the handwriting, drag to move. */
+    @Composable
+    private fun ZoomablePhoto(photo: Bitmap, modifier: Modifier) {
+        val image = remember(photo) { photo.asImageBitmap() }
+        var scale by remember { mutableStateOf(1f) }
+        var offset by remember { mutableStateOf(Offset.Zero) }
+
+        // Zooms so that the point under the fingers stays there, and keeps the photo in view.
+        fun zoom(size: IntSize, at: Offset, pan: Offset, to: Float) {
+            val next = to.coerceIn(1f, MAX_ZOOM)
+            val fromCenter = at - Offset(size.width / 2f, size.height / 2f)
+            val moved = fromCenter - (fromCenter - offset) * (next / scale) + pan
+            val maxX = size.width * (next - 1) / 2
+            val maxY = size.height * (next - 1) / 2
+            offset = Offset(moved.x.coerceIn(-maxX, maxX), moved.y.coerceIn(-maxY, maxY))
+            scale = next
+        }
+        Image(
+            image,
+            "The photo of the list",
+            contentScale = ContentScale.Fit,
+            modifier = modifier
+                .clip(MaterialTheme.shapes.medium)
+                .pointerInput(photo) { detectTransformGestures { at, pan, by, _ -> zoom(size, at, pan, scale * by) } }
+                .pointerInput(photo) { detectTapGestures(onDoubleTap = { zoom(size, it, Offset.Zero, if (scale > 1f) 1f else DOUBLE_TAP_ZOOM) }) }
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                    translationX = offset.x
+                    translationY = offset.y
+                },
+        )
+    }
+
     companion object {
         private const val MAX_SIDE = 2048
+        private const val MAX_ZOOM = 6f
+        private const val DOUBLE_TAP_ZOOM = 2.5f
     }
 }
