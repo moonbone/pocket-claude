@@ -24,7 +24,8 @@ notification opens a screen where each one is added to the list or dismissed.
 It's also on the Tasks tab, with a button to check now. See `server/src/inbox.js`.
 
 **Share → Add to Keep** takes a photo of a handwritten list. Claude reads the
-items with no tools at all. You untick anything it got wrong, and only after
+items with no tools at all, and shows them next to the photo. You correct or untick
+what it got wrong, and only after
 you approve does a locked-down `claude -p --chrome` on the laptop add the items
 to the Keep note (default `סופר`, set with `PC_KEEP_NOTES`). That run has only
 the Chrome tools, and `server/keep-guard.js` denies any page but

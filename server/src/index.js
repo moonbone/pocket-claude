@@ -365,9 +365,10 @@ app.get('/pc/api/keep/lists/:id', (req, res) => {
   res.json(list);
 });
 
-// Body: {skip: [indexes of items to leave out]}. Nothing else is read from it.
+// Body: {skip: [indexes of items to leave out], edits: {index: corrected text}}.
+// Nothing else is read from it.
 app.post('/pc/api/keep/lists/:id/approve', express.json(), (req, res) => {
-  const { list, error, code } = keep.approve(req.params.id, req.body?.skip);
+  const { list, error, code } = keep.approve(req.params.id, req.body || {});
   if (error) return res.status(code).json({ error });
   res.status(202).json(list);
 });

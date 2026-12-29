@@ -159,7 +159,7 @@ data class KeepResult(
 )
 
 @Serializable
-private data class KeepApproval(val skip: List<Int>)
+private data class KeepApproval(val skip: List<Int>, val edits: Map<Int, String>)
 
 @Serializable
 private data class MintedJwt(val jwt: String, val expires: Long)
@@ -402,9 +402,9 @@ class Api(context: Context) {
 
     suspend fun keepList(id: String): KeepList = json.decodeFromString(get("/keep/lists/$id"))
 
-    /** Adds the read items, except the [skip] indexes, to the Keep note. The items themselves stay the server's. */
-    suspend fun approveKeepList(id: String, skip: List<Int>): KeepList =
-        json.decodeFromString(post("/keep/lists/$id/approve", json.encodeToString(KeepApproval.serializer(), KeepApproval(skip))))
+    /** Adds the read items to the Keep note, except the [skip] indexes; [edits] are the owner's corrections, by index. */
+    suspend fun approveKeepList(id: String, skip: List<Int>, edits: Map<Int, String>): KeepList =
+        json.decodeFromString(post("/keep/lists/$id/approve", json.encodeToString(KeepApproval.serializer(), KeepApproval(skip, edits))))
 
     suspend fun dismissKeepList(id: String) {
         post("/keep/lists/$id/dismiss", "{}")

@@ -15,8 +15,9 @@ const log = require('./logger');
 //    returns the items as JSON, checked here as plain short strings.
 // 2. Adding, only after the owner approved that list on the phone: a claude
 //    outside the sandbox (Chrome lives here) with nothing but the Chrome
-//    tools. It never sees the photo, only the stored list, and the approve
-//    call can't add text, only leave items out. keep-guard.js denies any
+//    tools. It never sees the photo, only the stored list; the approve call
+//    can leave items out and carry the owner's own corrections, held to the
+//    same plain short text as what was read. keep-guard.js denies any
 //    other tool and any page but keep.google.com.
 //
 // Status: reading → ready (waiting for the owner) → adding → done, or
@@ -208,7 +209,7 @@ function runKeepClaude(prompt) {
 async function addToKeep(id) {
   const list = lists.get(id);
   try {
-    const result = parseAdd(await runKeepClaude(addPrompt(list.note, list.approved, list.unsure || [])));
+    const result = parseAdd(await runKeepClaude(addPrompt(list.note, list.approved, list.approvedUnsure || [])));
     lists.update(id, { status: result.ok ? 'done' : 'error', result, ...(!result.ok && { error: result.message || "Couldn't add the items to Keep" }) });
     log.info(`keep list added id=${id}`, `result=${JSON.stringify(result)}`);
   } catch (err) {
@@ -218,8 +219,8 @@ async function addToKeep(id) {
 }
 
 // The owner's go-ahead. `skip` holds indexes into the read items to leave
-// out; the items themselves always come from the stored list.
-function approve(id, skip) {
+// out, `edits` ({ index: text }) what the owner corrected by hand.
+function approve(id, { skip, edits } = {}) {
   const list = lists.get(id);
   if (!list) return { error: 'no such list', code: 404 };
   if (list.status !== 'ready') return { error: `the list is ${list.status}`, code: 409 };
@@ -229,9 +230,21 @@ function approve(id, skip) {
     return { error: `at most ${RUNS_PER_DAY} lists a day`, code: 429 };
   }
   const leaveOut = new Set(Array.isArray(skip) ? skip.filter(Number.isInteger) : []);
-  const approved = list.items.filter((_, i) => !leaveOut.has(i));
+  const corrected = edits && typeof edits === 'object' && !Array.isArray(edits) ? edits : {};
+  const approved = [];
+  const approvedUnsure = [];
+  for (const [i, item] of list.items.entries()) {
+    if (leaveOut.has(i)) continue;
+    const edited = Object.hasOwn(corrected, i);
+    const text = edited ? cleanItem(corrected[i]) : item;
+    if (!text) return { error: `"${item}" was changed to something that can't be added: up to ${MAX_ITEM} characters of plain text`, code: 400 };
+    if (approved.includes(text)) continue;
+    approved.push(text);
+    // What the owner typed is spelled the way they want it.
+    if (!edited && (list.unsure || []).includes(item)) approvedUnsure.push(text);
+  }
   if (!approved.length) return { error: 'no items left to add', code: 400 };
-  lists.update(id, { status: 'adding', approved, approvedAt: new Date().toISOString() });
+  lists.update(id, { status: 'adding', approved, approvedUnsure, approvedAt: new Date().toISOString() });
   log.info(`keep list approved id=${id}`, `approved=${JSON.stringify(approved)}`);
   addToKeep(id);
   return { list: lists.get(id) };

@@ -1,6 +1,7 @@
 package dev.moonbone.pocketclaude.keep
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
@@ -10,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Image
@@ -17,7 +19,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -28,17 +30,26 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -52,10 +63,17 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import dev.moonbone.pocketclaude.Api
 import dev.moonbone.pocketclaude.KeepList
 import dev.moonbone.pocketclaude.ui.PocketTheme
+import dev.moonbone.pocketclaude.ui.contentDirection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -65,7 +83,7 @@ import java.io.IOException
 
 /**
  * Share a photo of a handwritten list to Pocket Claude: Claude reads the items, the owner sees
- * them here next to the photo and unticks any it got wrong, and only "Add to Keep" sends them on. Adding takes a
+ * them here next to the photo, corrects or unticks any it got wrong, and only "Add to Keep" sends them on. Adding takes a
  * few minutes on the computer, so [KeepAddWorker] waits for it and notifies.
  */
 class KeepShareActivity : ComponentActivity() {
@@ -124,6 +142,24 @@ class KeepShareActivity : ComponentActivity() {
         var error by remember { mutableStateOf<String?>(null) }
         var sending by remember { mutableStateOf(false) }
         val unticked = remember { mutableStateListOf<Int>() }
+        // What the owner typed instead of what Claude read, by index.
+        val edits = remember { mutableStateMapOf<Int, String>() }
+        var editing by remember { mutableStateOf<Int?>(null) }
+        var sendError by remember { mutableStateOf<String?>(null) }
+
+        // An emptied item is one the owner doesn't want.
+        fun closeEdit() {
+            val i = editing ?: return
+            editing = null
+            val typed = edits[i]?.trim() ?: return
+            if (typed.isEmpty()) {
+                edits.remove(i)
+                if (i !in unticked) unticked += i
+            } else if (typed == list?.items?.get(i)) {
+                edits.remove(i)
+            }
+        }
+        BackHandler(enabled = editing != null) { closeEdit() }
 
         LaunchedEffect(uri) {
             try {
@@ -155,7 +191,7 @@ class KeepShareActivity : ComponentActivity() {
                         Text("Claude is reading the list…")
                     }
                     else -> {
-                        Text("Untick anything Claude read wrong.", style = MaterialTheme.typography.bodyMedium)
+                        Text("Untick what you don't want, and tap the pencil to correct an item.", style = MaterialTheme.typography.bodyMedium)
                         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(vertical = 4.dp)) {
                             itemsIndexed(shown.items) { i, item ->
                                 val ticked = i !in unticked
@@ -164,11 +200,22 @@ class KeepShareActivity : ComponentActivity() {
                                     modifier = Modifier.fillMaxWidth().clickable { if (ticked) unticked += i else unticked -= i },
                                 ) {
                                     Checkbox(checked = ticked, onCheckedChange = null, modifier = Modifier.padding(12.dp))
-                                    Column {
-                                        Text(item, style = MaterialTheme.typography.bodyLarge)
-                                        if (item in shown.unsure) {
-                                            Text("Not sure of the handwriting", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                    if (editing == i) {
+                                        ItemField(edits[i] ?: item, { edits[i] = it }, { closeEdit() }, Modifier.weight(1f))
+                                    } else {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(edits[i] ?: item, style = MaterialTheme.typography.bodyLarge)
+                                            if (i in edits) {
+                                                Text("Claude read: $item", style = MaterialTheme.typography.bodySmall)
+                                            } else if (item in shown.unsure) {
+                                                Text("Not sure of the handwriting", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                                            }
                                         }
+                                        IconButton(enabled = !sending, onClick = {
+                                            closeEdit()
+                                            unticked -= i
+                                            editing = i
+                                        }) { Icon(Icons.Default.Edit, "Correct this item") }
                                     }
                                 }
                             }
@@ -176,19 +223,24 @@ class KeepShareActivity : ComponentActivity() {
                         if (shown.crossedOut.isNotEmpty()) {
                             Text("Left out (crossed out): ${shown.crossedOut.joinToString(", ")}", style = MaterialTheme.typography.bodySmall)
                         }
+                        sendError?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
                                 enabled = !sending && unticked.size < shown.items.size,
                                 onClick = {
+                                    closeEdit()
+                                    if (unticked.size == shown.items.size) return@Button
                                     sending = true
+                                    sendError = null
                                     scope.launch {
                                         try {
-                                            api.approveKeepList(shown.id, unticked.toList())
+                                            api.approveKeepList(shown.id, unticked.toList(), edits.filterKeys { it !in unticked })
                                             KeepAddWorker.start(this@KeepShareActivity, shown.id)
                                             Toast.makeText(this@KeepShareActivity, "Adding to Keep. You'll get a notification.", Toast.LENGTH_LONG).show()
                                             finish()
                                         } catch (e: Exception) {
-                                            error = e.message ?: e.toString()
+                                            // The screen stays, with what the owner corrected.
+                                            sendError = e.message ?: e.toString()
                                             sending = false
                                         }
                                     }
@@ -208,11 +260,13 @@ class KeepShareActivity : ComponentActivity() {
                 }
             }
         }
-        BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
+        val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+        Box(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
             val shot = photo
             when {
                 shot == null -> content(Modifier.fillMaxSize())
-                maxWidth > maxHeight -> Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                // Not by the space left: the keyboard takes some of it while an item is corrected.
+                landscape -> Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     ZoomablePhoto(shot, Modifier.weight(1f).fillMaxHeight())
                     content(Modifier.weight(1f).fillMaxHeight())
                 }
@@ -222,6 +276,30 @@ class KeepShareActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /** One item being corrected, in its place in the list so the photo stays in sight. */
+    @Composable
+    private fun ItemField(text: String, onText: (String) -> Unit, onDone: () -> Unit, modifier: Modifier) {
+        var value by remember { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
+        val focus = remember { FocusRequester() }
+        LaunchedEffect(Unit) { focus.requestFocus() }
+        OutlinedTextField(
+            value = value,
+            onValueChange = { new ->
+                // What the server takes for an item (cleanItem in keep.js).
+                if (new.text.length <= MAX_ITEM && new.text.none { it in "<>`{}\\" }) {
+                    value = new
+                    onText(new.text)
+                }
+            },
+            singleLine = true,
+            textStyle = contentDirection(MaterialTheme.typography.bodyLarge),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { onDone() }),
+            trailingIcon = { IconButton(onClick = onDone) { Icon(Icons.Default.Check, "Done") } },
+            modifier = modifier.focusRequester(focus),
+        )
     }
 
     /** The photo, whole at first; pinch or double-tap to read the handwriting, drag to move. */
@@ -260,6 +338,7 @@ class KeepShareActivity : ComponentActivity() {
 
     companion object {
         private const val MAX_SIDE = 2048
+        private const val MAX_ITEM = 60
         private const val MAX_ZOOM = 6f
         private const val DOUBLE_TAP_ZOOM = 2.5f
     }
