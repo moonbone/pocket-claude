@@ -43,6 +43,8 @@ Every Claude call is `runClaude()`: `claude -p` inside a bwrap sandbox (`sandbox
   `data/claude-settings.json`); `PC_MODEL`/`PC_EFFORT` are only the defaults. Every
   run logs its usage (`usage.js`, `data/usage/`, the app's Usage screen); give each
   `runClaude` call a `kind`.
+- The app's effort applies everywhere except where the owner is waiting: the voice router
+  is `PC_ROUTER_EFFORT` (low) and the quick helper `PC_VOICE_EFFORT` (medium).
 
 Who gets which tools, and why. Untrusted text (web results, mail, files) and
 anything that sends or shares must never meet in one run:

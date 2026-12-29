@@ -110,9 +110,10 @@ function parseRoute(raw) {
   return { route, quickPart };
 }
 
+// Low effort: a choice between three, and the owner waits for it before anything starts.
 async function route(text) {
   try {
-    return parseRoute(await runClaude({ kind: 'voice router', prompt: routerPrompt(text), ...ROUTER_RUN, timeout: 60000 }));
+    return parseRoute(await runClaude({ kind: 'voice router', prompt: routerPrompt(text), ...ROUTER_RUN, effort: process.env.PC_ROUTER_EFFORT || 'low', timeout: 60000 }));
   } catch (err) {
     log.error('voice routing failed, sending to the assistant', err);
     return { route: 'assistant', quickPart: null };
